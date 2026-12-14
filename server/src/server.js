@@ -14,6 +14,7 @@ const {
   checkAnswer,
 } = require('./challenges');
 const { BOT_TIERS } = require('./bots');
+const { AutoModerator, extractIp } = require('./moderation');
 
 const PORT = process.env.PORT || 3000;
 
@@ -22,21 +23,32 @@ app.use(compression());
 const server = http.createServer(app);
 const io = new Server(server, { cors: { origin: '*' } });
 
+const mod = new AutoModerator();
+
 let gamesSinceRestart = 0;
 
-// Connected user presence: socketId -> { name, roomCode, lfg }
+// Connected user presence: socketId -> { name, roomCode, lfg, ip }
 const presence = new Map();
 
 // Global #lounge chat history (on the join hub) so online players can meet up.
 const loungeChat = [];
 let loungeSeq = 0;
 
-function pushLoungeMessage(msg) {
+function pushLoungeMessage(msg, senderIp = null) {
   const full = { id: ++loungeSeq, ts: Date.now(), ...msg };
   loungeChat.push(full);
   if (loungeChat.length > 45) loungeChat.shift();
+  if (senderIp && !msg.system) {
+    mod.trackLoungeMessage(full.id, senderIp);
+  }
   io.emit('loungeMessage', full);
   return full;
+}
+
+function removeLoungeMessage(msgId) {
+  const idx = loungeChat.findIndex((m) => m.id === msgId);
+  if (idx !== -1) loungeChat.splice(idx, 1);
+  io.emit('loungeDelete', { id: msgId });
 }
 
 const manager = new RoomManager(io, {
@@ -55,7 +67,7 @@ function getServerStats() {
   for (const [id, info] of presence.entries()) {
     if (!info.roomCode) {
       inLounge++;
-      if (info.lfg && info.name) {
+      if (info.lfg && info.name && !mod.checkMuted(info.ip).muted) {
         lfgPlayers.push({ id, name: info.name });
       }
     } else {
@@ -100,7 +112,7 @@ app.use(
 );
 
 function sanitizeName(name) {
-  return String(name || '').trim().slice(0, 20) || 'anon';
+  return mod.moderateHandle(name).name;
 }
 
 function sanitizeCode(code) {
@@ -137,9 +149,10 @@ const CATALOG_PAYLOAD = {
 
 io.on('connection', (socket) => {
   let roomCode = null;
-  let lastInviteBroadcast = 0;
+  const ip = extractIp(socket);
+  const connectedAt = Date.now();
 
-  presence.set(socket.id, { name: null, roomCode: null, lfg: false });
+  presence.set(socket.id, { name: null, roomCode: null, lfg: false, ip });
 
   const limiter = makeRateLimiter({ rate: 25, burst: 50 });
 
@@ -218,33 +231,59 @@ io.on('connection', (socket) => {
     const info = presence.get(socket.id);
     if (!info) return;
     if (username !== undefined) {
-      const clean = String(username || '').trim().slice(0, 20);
-      info.name = clean || null;
+      const trimmed = String(username || '').trim();
+      if (!trimmed) {
+        info.name = null;
+      } else {
+        const res = mod.moderateHandle(trimmed);
+        info.name = res.ok ? res.name : null;
+      }
     }
     if (typeof lfg === 'boolean') info.lfg = lfg;
     broadcastStats();
   });
 
-  socket.on('loungeChat', ({ username, text } = {}) => {
-    if (!limiter.allow(6)) return;
-    const clean = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 240);
-    if (!clean) return;
+  socket.on('loungeChat', ({ username, text } = {}, ack) => {
+    if (!limiter.allow(6)) {
+      return ack && ack({ ok: false, error: 'Slow down.' });
+    }
+    const check = mod.checkLoungeMessage(ip, text, connectedAt);
+    if (!check.ok) {
+      return ack && ack({ ok: false, error: check.error, mutedForSec: check.mutedForSec });
+    }
     const info = presence.get(socket.id);
-    const name = sanitizeName(username || (info && info.name));
+    const handleRes = mod.moderateHandle(username || (info && info.name));
+    const name = handleRes.name;
     if (info) info.name = name;
-    pushLoungeMessage({
-      senderId: socket.id,
-      name,
-      text: clean,
-    });
+
+    pushLoungeMessage(
+      {
+        senderId: socket.id,
+        name,
+        text: check.text,
+      },
+      ip
+    );
+    if (ack) ack({ ok: true });
+  });
+
+  // Community report for #lounge messages: quorum of distinct IPs auto-removes
+  // the message for everyone and mutes the offender.
+  socket.on('loungeReport', ({ id } = {}, ack) => {
+    if (!limiter.allow(4)) return ack && ack({ ok: false, error: 'Slow down.' });
+    const msgId = parseInt(id, 10);
+    if (!Number.isInteger(msgId)) return ack && ack({ ok: false, error: 'Invalid message.' });
+    const res = mod.reportLoungeMessage(msgId, ip);
+    if (res.ok && res.removed) {
+      removeLoungeMessage(msgId);
+    }
+    if (ack) ack(res);
   });
 
   socket.on('join', ({ room, username }, ack) => {
     joinRoom({ code: sanitizeCode(room), name: sanitizeName(username) }, ack);
   });
 
-  // One-click Quick Play: join the best open public lobby with humans, or spin
-  // up a fresh public lobby and announce it in #lounge!
   socket.on('quickPlay', ({ username } = {}, ack) => {
     const name = sanitizeName(username);
     const existing = manager.findBestPublicLobby();
@@ -253,55 +292,63 @@ io.on('connection', (socket) => {
     }
     const code = manager.generateCode();
     joinRoom({ code, name, makePublic: true }, ack);
-    pushLoungeMessage({
-      system: false,
-      isInvite: true,
-      name,
-      invite: {
-        code,
-        hostName: name,
-        difficulty: 'normal',
-        text: 'opened a public match — jump in!',
-      },
-    });
+    // Only auto-announce to #lounge if this IP passes invite rate/mute checks
+    if (mod.checkInviteBroadcast(ip).ok) {
+      pushLoungeMessage(
+        {
+          system: false,
+          isInvite: true,
+          senderId: socket.id,
+          name,
+          invite: {
+            code,
+            hostName: name,
+            difficulty: 'normal',
+            text: 'opened a public match — jump in!',
+          },
+        },
+        ip
+      );
+    }
   });
 
-  // One-click Solo vs CPUs: private room pre-loaded with 2 CPU opponents.
   socket.on('soloPlay', ({ username } = {}, ack) => {
     const name = sanitizeName(username);
     const code = manager.generateCode();
     joinRoom({ code, name, makePublic: false, addDefaultBots: true }, ack);
   });
 
-  // Host in a lobby can ping #lounge with a clickable room invite card.
   socket.on('broadcastInvite', (ack) => {
     const r = roomCode && manager.get(roomCode);
     if (!r || socket.id !== r.hostId) {
       return ack && ack({ ok: false, error: 'Only host can invite.' });
     }
-    const now = Date.now();
-    if (now - lastInviteBroadcast < 15000) {
-      return ack && ack({ ok: false, error: 'Wait a few seconds before pinging again.' });
+    const check = mod.checkInviteBroadcast(ip);
+    if (!check.ok) {
+      return ack && ack({ ok: false, error: check.error });
     }
-    lastInviteBroadcast = now;
     if (!r.public) {
       r.public = true;
       r.broadcastState();
       manager.broadcastPublic();
     }
     const host = r.players.get(r.hostId);
-    pushLoungeMessage({
-      isInvite: true,
-      name: host ? host.name : 'host',
-      invite: {
-        code: r.code,
-        hostName: host ? host.name : 'host',
-        difficulty: r.config.difficulty,
-        humans: r.humanCount(),
-        bots: r.botCount(),
-        text: `is looking for players (${r.config.difficulty}, first to ${r.config.targetScore})`,
+    pushLoungeMessage(
+      {
+        isInvite: true,
+        senderId: socket.id,
+        name: host ? host.name : 'host',
+        invite: {
+          code: r.code,
+          hostName: host ? host.name : 'host',
+          difficulty: r.config.difficulty,
+          humans: r.humanCount(),
+          bots: r.botCount(),
+          text: `is looking for players (${r.config.difficulty}, first to ${r.config.targetScore})`,
+        },
       },
-    });
+      ip
+    );
     if (ack) ack({ ok: true });
   });
 
@@ -312,7 +359,10 @@ io.on('connection', (socket) => {
   socket.on('chat', ({ text } = {}) => {
     if (!limiter.allow(5)) return;
     const r = roomCode && manager.get(roomCode);
-    if (r) r.addChat({ socketId: socket.id, text });
+    if (!r) return;
+    const check = mod.checkRoomMessage(text);
+    if (!check.ok) return;
+    r.addChat({ socketId: socket.id, text: check.text });
   });
 
   socket.on('updateConfig', (config) => {

@@ -223,6 +223,8 @@ export default function App() {
     const onLoungeHistory = (log) => setLoungeMessages(Array.isArray(log) ? log : []);
     const onLoungeMessage = (m) =>
       setLoungeMessages((ms) => (ms.some((x) => x.id === m.id) ? ms : [...ms.slice(-44), m]));
+    const onLoungeDelete = ({ id } = {}) =>
+      setLoungeMessages((ms) => ms.filter((x) => x.id !== id));
     const onServerStats = (stats) => {
       if (stats && typeof stats === 'object') setServerStats(stats);
     };
@@ -237,6 +239,7 @@ export default function App() {
     socket.on('publicRooms', onPublicRooms);
     socket.on('loungeHistory', onLoungeHistory);
     socket.on('loungeMessage', onLoungeMessage);
+    socket.on('loungeDelete', onLoungeDelete);
     socket.on('serverStats', onServerStats);
 
     return () => {
@@ -250,6 +253,7 @@ export default function App() {
       socket.off('publicRooms', onPublicRooms);
       socket.off('loungeHistory', onLoungeHistory);
       socket.off('loungeMessage', onLoungeMessage);
+      socket.off('loungeDelete', onLoungeDelete);
       socket.off('serverStats', onServerStats);
     };
   }, [applyCatalog]);

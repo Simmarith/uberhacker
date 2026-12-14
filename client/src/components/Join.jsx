@@ -3,6 +3,7 @@ import { socket } from '../socket';
 import { THEMES } from '../theme';
 
 const RAND_WORDS = ['NODE', 'ZERO', 'ROOT', 'BYTE', 'HACK', 'CYBR', 'PORT', 'GRID', 'KERN'];
+const QUICK_CHATS = ['Anyone up for a game?', 'Party Mix?', 'Ready to play!'];
 
 function makeRandomCode() {
   return `${RAND_WORDS[Math.floor(Math.random() * RAND_WORDS.length)]}${Math.floor(10 + Math.random() * 89)}`;
@@ -31,13 +32,16 @@ export default function Join({
   const [room, setRoom] = useState(initialRoom);
   const [lfg, setLfg] = useState(false);
   const [loungeText, setLoungeText] = useState('');
+  const [modNotice, setModNotice] = useState('');
+  const [hiddenSenders, setHiddenSenders] = useState(() => new Set());
+  const [reportedIds, setReportedIds] = useState(() => new Set());
   const loungeLogRef = useRef(null);
+  const noticeTimerRef = useRef(null);
 
   useEffect(() => {
     if (initialRoom) setRoom(initialRoom);
   }, [initialRoom]);
 
-  // Persist handle locally and sync presence with the server
   useEffect(() => {
     try {
       if (name.trim()) localStorage.setItem('uberhacker.handle', name.trim());
@@ -55,6 +59,12 @@ export default function Join({
       loungeLogRef.current.scrollTop = loungeLogRef.current.scrollHeight;
     }
   }, [loungeMessages]);
+
+  const showNotice = (msg, ms = 4200) => {
+    setModNotice(msg);
+    if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
+    noticeTimerRef.current = setTimeout(() => setModNotice(''), ms);
+  };
 
   const ensureHandle = () => {
     const clean = name.trim();
@@ -76,14 +86,52 @@ export default function Join({
     onJoin(code, h);
   };
 
-  const sendLounge = (e) => {
-    e.preventDefault();
-    const clean = loungeText.trim();
+  const sendLoungeText = (raw) => {
+    const clean = String(raw || '').trim();
     if (!clean) return;
     const h = ensureHandle();
-    socket.emit('loungeChat', { username: h, text: clean });
+    socket.emit('loungeChat', { username: h, text: clean }, (res) => {
+      if (res && !res.ok) {
+        showNotice(res.error || 'Message blocked by auto-mod.');
+      } else {
+        setModNotice('');
+      }
+    });
+  };
+
+  const sendLounge = (e) => {
+    e.preventDefault();
+    if (!loungeText.trim()) return;
+    sendLoungeText(loungeText);
     setLoungeText('');
   };
+
+  const reportMsg = (msg) => {
+    if (reportedIds.has(msg.id)) return;
+    setReportedIds((prev) => new Set(prev).add(msg.id));
+    socket.emit('loungeReport', { id: msg.id }, (res) => {
+      if (res && res.ok) {
+        showNotice(
+          res.removed
+            ? 'Message removed by community auto-mod.'
+            : 'Reported — message hidden for you.'
+        );
+        if (msg.senderId) {
+          setHiddenSenders((prev) => new Set(prev).add(msg.senderId));
+        }
+      } else if (res && res.error) {
+        showNotice(res.error);
+      }
+    });
+  };
+
+  const hideSender = (senderId, senderName) => {
+    if (!senderId) return;
+    setHiddenSenders((prev) => new Set(prev).add(senderId));
+    showNotice(`Muted ${senderName} locally.`);
+  };
+
+  const visibleLounge = loungeMessages.filter((m) => !m.senderId || !hiddenSenders.has(m.senderId));
 
   const online = serverStats.online || 1;
   const activeRooms = serverStats.activeRooms || 0;
@@ -98,7 +146,9 @@ export default function Join({
             <span className="pulse-dot" />
             {online} online
           </span>
-          <span className="status-pill">{activeRooms} active {activeRooms === 1 ? 'room' : 'rooms'}</span>
+          <span className="status-pill">
+            {activeRooms} active {activeRooms === 1 ? 'room' : 'rooms'}
+          </span>
           <span className="status-pill">{gamesPlayed.toLocaleString()} matches played</span>
         </div>
 
@@ -264,8 +314,10 @@ export default function Join({
 
         <aside className="panel hub-lounge">
           <div className="panel-head">
-            <span>// #lounge — global online hub</span>
-            <span className="panel-sub">{serverStats.inLounge || 1} here</span>
+            <span>// #lounge — global hub</span>
+            <span className="panel-sub" title="Auto-moderated: no links, scams, slurs, or spam">
+              🛡 auto-mod · {serverStats.inLounge || 1} here
+            </span>
           </div>
 
           {lfgPlayers.length > 0 ? (
@@ -280,12 +332,12 @@ export default function Join({
           ) : null}
 
           <div className="chat-log lounge-log" ref={loungeLogRef}>
-            {loungeMessages.length === 0 ? (
+            {visibleLounge.length === 0 ? (
               <div className="chat-empty">
-                // say hi to find teammates, or click an invite card when a host opens a room
+                // say hi to find teammates (auto-moderated: no links or spam)
               </div>
             ) : (
-              loungeMessages.map((m) =>
+              visibleLounge.map((m) =>
                 m.isInvite && m.invite ? (
                   <div key={m.id} className="lounge-invite-card">
                     <div className="lic-text">
@@ -300,13 +352,48 @@ export default function Join({
                     </button>
                   </div>
                 ) : (
-                  <div key={m.id} className="chat-msg">
-                    <span className="chat-name">{m.name}:</span>
-                    <span className="chat-text">{m.text}</span>
+                  <div key={m.id} className={`chat-msg lounge-msg ${m.senderId === socket.id ? 'me' : ''}`}>
+                    <span className="lounge-msg-body">
+                      <span className="chat-name">{m.name}:</span>
+                      <span className="chat-text">{m.text}</span>
+                    </span>
+                    {m.senderId && m.senderId !== socket.id ? (
+                      <span className="lounge-msg-actions">
+                        <button
+                          type="button"
+                          className="lounge-act-btn"
+                          onClick={() => reportMsg(m)}
+                          title="Report spam or abuse (2 reports auto-removes)"
+                        >
+                          ⚑
+                        </button>
+                        <button
+                          type="button"
+                          className="lounge-act-btn"
+                          onClick={() => hideSender(m.senderId, m.name)}
+                          title={`Mute ${m.name} locally`}
+                        >
+                          ×
+                        </button>
+                      </span>
+                    ) : null}
                   </div>
                 )
               )
             )}
+          </div>
+
+          <div className="quick-chat-bar">
+            {QUICK_CHATS.map((phrase) => (
+              <button
+                key={phrase}
+                type="button"
+                className="quick-chat-chip"
+                onClick={() => sendLoungeText(phrase)}
+              >
+                {phrase}
+              </button>
+            ))}
           </div>
 
           <form className="chat-form" onSubmit={sendLounge}>
@@ -314,10 +401,12 @@ export default function Join({
             <input
               value={loungeText}
               onChange={(e) => setLoungeText(e.target.value)}
-              placeholder="chat in #lounge + enter"
-              maxLength={240}
+              placeholder="chat in #lounge (no links)"
+              maxLength={160}
             />
           </form>
+
+          {modNotice ? <div className="mod-notice">🛡 {modNotice}</div> : null}
         </aside>
       </div>
     </div>
