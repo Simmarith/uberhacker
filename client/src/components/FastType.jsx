@@ -76,7 +76,11 @@ export default function FastType({ challenge, onAnswer, autoFocus = true }) {
           autoCorrect="off"
           autoCapitalize="off"
           spellCheck={false}
+          enterKeyHint="send"
         />
+        <button type="submit" className="submit-inline" aria-label="Submit answer">
+          ↵
+        </button>
       </form>
     </div>
   );

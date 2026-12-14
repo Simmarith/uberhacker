@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 
-export default function Chat({ messages, onSend, you, mode }) {
+export default function Chat({ messages, onSend, you, mode, mobile = false, onClose }) {
   const [text, setText] = useState('');
   const [open, setOpen] = useState(true);
   const [unread, setUnread] = useState(0);
@@ -13,28 +13,28 @@ export default function Chat({ messages, onSend, you, mode }) {
   const isGame = mode === 'game';
 
   useEffect(() => {
-    if (!isGame || xy || !rootRef.current) return;
+    if (!isGame || mobile || xy || !rootRef.current) return;
     const el = rootRef.current;
     const TASKBAR = 54;
     setXy({
       x: Math.max(0, window.innerWidth - el.offsetWidth - 16),
       y: Math.max(0, window.innerHeight - el.offsetHeight - TASKBAR - 8),
     });
-  }, [isGame, xy, open]);
+  }, [isGame, mobile, xy, open]);
 
   useEffect(() => {
     if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
   }, [messages, open]);
 
   useEffect(() => {
-    if (isGame && !open) {
+    if (isGame && !mobile && !open) {
       const added = messages.length - lastSeen.current;
       if (added > 0) setUnread((u) => u + added);
     } else {
       setUnread(0);
     }
     lastSeen.current = messages.length;
-  }, [messages, open, isGame]);
+  }, [messages, open, isGame, mobile]);
 
   const submit = (e) => {
     e.preventDefault();
@@ -44,24 +44,31 @@ export default function Chat({ messages, onSend, you, mode }) {
     setText('');
   };
 
-  const onDown = (e) => {
-    if (!isGame) return;
+  const onPointerDown = (e) => {
+    if (!isGame || mobile) return;
     const base = xy || { x: 0, y: 0 };
-    drag.current = { dx: e.clientX - base.x, dy: e.clientY - base.y };
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
+    drag.current = { pointerId: e.pointerId, dx: e.clientX - base.x, dy: e.clientY - base.y };
+    try {
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    } catch {
+      // ignore
+    }
   };
-  const onMove = (e) => {
-    if (!drag.current) return;
+  const onPointerMove = (e) => {
+    if (!drag.current || drag.current.pointerId !== e.pointerId) return;
     setXy({
       x: Math.max(0, e.clientX - drag.current.dx),
       y: Math.max(0, e.clientY - drag.current.dy),
     });
   };
-  const onUp = () => {
+  const onPointerUp = (e) => {
+    if (!drag.current || drag.current.pointerId !== e.pointerId) return;
     drag.current = null;
-    window.removeEventListener('mousemove', onMove);
-    window.removeEventListener('mouseup', onUp);
+    try {
+      e.currentTarget.releasePointerCapture?.(e.pointerId);
+    } catch {
+      // ignore
+    }
   };
 
   const log = (
@@ -95,9 +102,13 @@ export default function Chat({ messages, onSend, you, mode }) {
       <input
         value={text}
         onChange={(e) => setText(e.target.value)}
-        placeholder="say something + enter"
+        placeholder="say something…"
         maxLength={280}
+        enterKeyHint="send"
       />
+      <button type="submit" className="submit-inline" aria-label="Send message">
+        ↵
+      </button>
     </form>
   );
 
@@ -114,36 +125,58 @@ export default function Chat({ messages, onSend, you, mode }) {
   return (
     <div
       ref={rootRef}
-      className="hackwindow chat-window"
-      style={{
-        left: xy ? xy.x : undefined,
-        top: xy ? xy.y : undefined,
-        right: xy ? undefined : 16,
-        bottom: xy ? undefined : 60,
-        zIndex: 6000,
-      }}
+      className={`hackwindow chat-window ${mobile ? 'mobile-sheet' : ''}`}
+      style={
+        mobile
+          ? undefined
+          : {
+              left: xy ? xy.x : undefined,
+              top: xy ? xy.y : undefined,
+              right: xy ? undefined : 16,
+              bottom: xy ? undefined : 60,
+              zIndex: 6000,
+            }
+      }
     >
-      <div className="windowbar" onMouseDown={onDown}>
+      <div
+        className="windowbar"
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerUp}
+      >
         <span
           className="dot g"
-          onMouseDown={(e) => e.stopPropagation()}
-          onClick={() => setOpen((o) => !o)}
-          title={open ? 'minimize' : 'open'}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={() => (mobile ? onClose?.() : setOpen((o) => !o))}
+          title={mobile ? 'close' : open ? 'minimize' : 'open'}
           style={{ cursor: 'pointer' }}
         />
         <span className="dot y" />
         <span className="dot r" />
-        <span className="wtitle">chat.log{!open && unread ? ` (${unread})` : ''}</span>
-        <button
-          type="button"
-          className="chat-toggle"
-          onMouseDown={(e) => e.stopPropagation()}
-          onClick={() => setOpen((o) => !o)}
-        >
-          {open ? '–' : '+'}
-        </button>
+        <span className="wtitle">chat.log{!mobile && !open && unread ? ` (${unread})` : ''}</span>
+        {mobile ? (
+          <button
+            type="button"
+            className="chat-toggle sheet-close-btn"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={onClose}
+            aria-label="Close chat"
+          >
+            ✕
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="chat-toggle"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={() => setOpen((o) => !o)}
+          >
+            {open ? '–' : '+'}
+          </button>
+        )}
       </div>
-      {open ? (
+      {mobile || open ? (
         <div className="windowbody chatbody">
           {log}
           {form}

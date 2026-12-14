@@ -9,6 +9,9 @@ import GitReparent from './GitReparent.jsx';
 import PhishHunter from './PhishHunter.jsx';
 import { AccessControl, HashHunt, PacketSniffer } from './ChoiceGames.jsx';
 import { playWin, playWrong } from '../sound';
+import { useIsCoarsePointer } from '../useIsMobile';
+
+const NUMERIC_INPUT_TYPES = new Set(['xor', 'hexToDec', 'binToDec']);
 
 export default function Practice({
   types,
@@ -17,6 +20,7 @@ export default function Practice({
   initialType,
   meta = {},
 }) {
+  const isTouch = useIsCoarsePointer();
   const [type, setType] = useState(initialType || types[0] || 'fastType');
   const [difficulty, setDifficulty] = useState(defaultDifficulty || 'normal');
   const [challenge, setChallenge] = useState(null);
@@ -49,8 +53,8 @@ export default function Practice({
   }, [type, difficulty]);
 
   useEffect(() => {
-    if (challenge && !result) inputRef.current?.focus();
-  }, [challenge, result]);
+    if (!isTouch && challenge && !result) inputRef.current?.focus();
+  }, [challenge, result, isTouch]);
 
   const submit = (val, onWrong) => {
     if (result?.status === 'correct' || !String(val).trim()) return;
@@ -139,7 +143,7 @@ export default function Practice({
           <>
             <p className="prompt">{challenge.prompt}</p>
             {special === 'fastType' ? (
-              <FastType key={challenge.id} challenge={challenge} onAnswer={submit} />
+              <FastType key={challenge.id} challenge={challenge} onAnswer={submit} autoFocus={!isTouch} />
             ) : special === 'cipherCrack' ? (
               <CipherCrack key={challenge.id} challenge={challenge} onAnswer={submit} />
             ) : special === 'hexMatrix' ? (
@@ -163,10 +167,17 @@ export default function Practice({
                   ref={inputRef}
                   value={value}
                   onChange={(e) => setValue(e.target.value)}
-                  placeholder="answer + enter"
+                  placeholder="answer"
+                  inputMode={NUMERIC_INPUT_TYPES.has(special) ? 'numeric' : 'text'}
+                  enterKeyHint="send"
                   autoComplete="off"
+                  autoCorrect="off"
+                  autoCapitalize="off"
                   spellCheck={false}
                 />
+                <button type="submit" className="submit-inline" aria-label="Submit answer">
+                  ↵
+                </button>
               </form>
             )}
             <p className="hintline">// {challenge.hint}</p>

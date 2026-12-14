@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { socket } from '../socket';
 import { THEMES } from '../theme';
+import { useIsCoarsePointer } from '../useIsMobile';
 
 const RAND_WORDS = ['NODE', 'ZERO', 'ROOT', 'BYTE', 'HACK', 'CYBR', 'PORT', 'GRID', 'KERN'];
 const QUICK_CHATS = ['Anyone up for a game?', 'Party Mix?', 'Ready to play!'];
@@ -22,6 +23,7 @@ export default function Join({
   theme,
   onSelectTheme,
 }) {
+  const isTouch = useIsCoarsePointer();
   const [name, setName] = useState(() => {
     try {
       return localStorage.getItem('uberhacker.handle') || '';
@@ -199,10 +201,14 @@ export default function Join({
               <label className="handle-field">
                 <span>your handle</span>
                 <input
-                  autoFocus
+                  autoFocus={!isTouch}
                   value={name}
                   maxLength={20}
                   placeholder="n30_ph34k"
+                  autoComplete="off"
+                  autoCorrect="off"
+                  autoCapitalize="off"
+                  spellCheck={false}
                   onChange={(e) => setName(e.target.value)}
                 />
               </label>
@@ -249,6 +255,10 @@ export default function Join({
                 value={room}
                 maxLength={8}
                 placeholder="ROOM CODE (e.g. NODE42)"
+                autoComplete="off"
+                autoCorrect="off"
+                autoCapitalize="characters"
+                spellCheck={false}
                 onChange={(e) => setRoom(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}
               />
               <button
@@ -403,7 +413,11 @@ export default function Join({
               onChange={(e) => setLoungeText(e.target.value)}
               placeholder="chat in #lounge (no links)"
               maxLength={160}
+              enterKeyHint="send"
             />
+            <button type="submit" className="submit-inline" aria-label="Send message">
+              ↵
+            </button>
           </form>
 
           {modNotice ? <div className="mod-notice">🛡 {modNotice}</div> : null}

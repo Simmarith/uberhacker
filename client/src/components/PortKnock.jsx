@@ -42,7 +42,7 @@ export default function PortKnock({ challenge, onAnswer }) {
     return ((Math.atan2(e.clientY - cy, e.clientX - cx) * 180) / Math.PI + 90 + 360) % 360;
   };
 
-  const onMove = (e) => {
+  const onPointerMove = (e) => {
     if (!dragging.current) return;
     const ang = pointerAngle(e);
     let delta = ang - lastAng.current;
@@ -57,19 +57,25 @@ export default function PortKnock({ challenge, onAnswer }) {
     }
     setValue(rounded);
   };
-  const onUp = () => {
+  const onPointerUp = (e) => {
     dragging.current = false;
-    window.removeEventListener('mousemove', onMove);
-    window.removeEventListener('mouseup', onUp);
+    try {
+      e.currentTarget.releasePointerCapture?.(e.pointerId);
+    } catch {
+      // ignore
+    }
   };
-  const onDown = (e) => {
+  const onPointerDown = (e) => {
     e.preventDefault();
     rootRef.current?.focus();
     dragging.current = true;
     lastAng.current = pointerAngle(e);
     acc.current = value;
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
+    try {
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    } catch {
+      // ignore
+    }
   };
 
   const nudge = (d) =>
@@ -132,7 +138,10 @@ export default function PortKnock({ challenge, onAnswer }) {
       <div
         className={`pk-dial ${isLocked ? 'locked' : ''}`}
         ref={dialRef}
-        onMouseDown={onDown}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerUp}
         onWheel={onWheel}
       >
         {Array.from({ length: 12 }, (_, i) => (

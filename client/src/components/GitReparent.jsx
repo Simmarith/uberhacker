@@ -1,11 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useIsCoarsePointer } from '../useIsMobile';
 
 // A tiny commit chain (oldest first in `commits`). Drag HEAD onto the commit
-// whose SHA starts with the target prefix (or double-click the target commit).
+// whose SHA starts with the target prefix (or double-click on desktop / tap on touch).
 export default function GitReparent({ challenge, onAnswer }) {
   const commits = challenge.commits || [];
   const prefix = challenge.prefix || '';
   const plen = prefix.length;
+  const isTouch = useIsCoarsePointer();
 
   const [headIdx, setHeadIdx] = useState(commits.length - 1);
   const [drag, setDrag] = useState(null);
@@ -28,13 +30,26 @@ export default function GitReparent({ challenge, onAnswer }) {
   const startDrag = (e) => {
     e.preventDefault();
     e.stopPropagation();
+    const pointerId = e.pointerId;
     const move = (ev) => {
+      if (ev.pointerId !== pointerId) return;
       setDrag({ x: ev.clientX, y: ev.clientY });
       setHoverIdx(hitTest(ev.clientX, ev.clientY));
     };
+    const cleanup = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', cancel);
+    };
+    const cancel = (ev) => {
+      if (ev.pointerId !== pointerId) return;
+      cleanup();
+      setDrag(null);
+      setHoverIdx(-1);
+    };
     const up = (ev) => {
-      window.removeEventListener('mousemove', move);
-      window.removeEventListener('mouseup', up);
+      if (ev.pointerId !== pointerId) return;
+      cleanup();
       setDrag(null);
       setHoverIdx(-1);
       const hit = hitTest(ev.clientX, ev.clientY);
@@ -43,9 +58,15 @@ export default function GitReparent({ challenge, onAnswer }) {
         onAnswer(commits[hit].sha);
       }
     };
-    window.addEventListener('mousemove', move);
-    window.addEventListener('mouseup', up);
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', cancel);
     setDrag({ x: e.clientX, y: e.clientY });
+  };
+
+  const selectCommit = (i) => {
+    setHeadIdx(i);
+    onAnswer(commits[i].sha);
   };
 
   const order = commits.map((_, i) => i).reverse();
@@ -61,10 +82,12 @@ export default function GitReparent({ challenge, onAnswer }) {
             <div
               key={c.sha}
               ref={(el) => (nodeRefs.current[i] = el)}
-              className={`gr-row ${isHead ? 'head' : ''} ${drag ? 'live' : ''} ${isHover ? 'drop-hover' : ''}`}
+              className={`gr-row ${isHead ? 'head' : ''} ${drag ? 'live' : ''} ${isHover ? 'drop-hover' : ''} ${isTouch ? 'tappable' : ''}`}
+              onClick={() => {
+                if (isTouch && !drag) selectCommit(i);
+              }}
               onDoubleClick={() => {
-                setHeadIdx(i);
-                onAnswer(c.sha);
+                if (!isTouch) selectCommit(i);
               }}
             >
               <span className="gr-node" />
@@ -74,7 +97,7 @@ export default function GitReparent({ challenge, onAnswer }) {
               </span>
               <span className="gr-msg">{c.message}</span>
               {isHead && !drag && (
-                <span className="gr-head" onMouseDown={startDrag} title="drag onto target commit">
+                <span className="gr-head" onPointerDown={startDrag} title="drag onto target commit">
                   ⌖ HEAD
                 </span>
               )}

@@ -48,7 +48,7 @@ function compute(expr) {
 
 // Cyberdeck calc.exe: supports standard arithmetic AND Programmer mode
 // (instant DEC / HEX / BIN conversion + bitwise XOR / AND / OR).
-export default function Calculator({ onClose }) {
+export default function Calculator({ onClose, mobile = false }) {
   const [tab, setTab] = useState('prog'); // 'prog' | 'std'
   const [expr, setExpr] = useState('');
   const [xy, setXy] = useState(() => ({
@@ -162,22 +162,30 @@ export default function Calculator({ onClose }) {
     }
   };
 
-  const onDown = (e) => {
-    drag.current = { dx: e.clientX - xy.x, dy: e.clientY - xy.y };
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
+  const onPointerDown = (e) => {
+    if (mobile) return;
+    drag.current = { pointerId: e.pointerId, dx: e.clientX - xy.x, dy: e.clientY - xy.y };
+    try {
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    } catch {
+      // ignore
+    }
   };
-  const onMove = (e) => {
-    if (!drag.current) return;
+  const onPointerMove = (e) => {
+    if (!drag.current || drag.current.pointerId !== e.pointerId) return;
     setXy({
       x: Math.max(0, e.clientX - drag.current.dx),
       y: Math.max(0, e.clientY - drag.current.dy),
     });
   };
-  const onUp = () => {
+  const onPointerUp = (e) => {
+    if (!drag.current || drag.current.pointerId !== e.pointerId) return;
     drag.current = null;
-    window.removeEventListener('mousemove', onMove);
-    window.removeEventListener('mouseup', onUp);
+    try {
+      e.currentTarget.releasePointerCapture?.(e.pointerId);
+    } catch {
+      // ignore
+    }
   };
 
   const selKey = GRID[sel.r][sel.c];
@@ -190,15 +198,21 @@ export default function Calculator({ onClose }) {
       onKeyDown={onKeyDown}
       onFocus={() => setFocused(true)}
       onBlur={() => setFocused(false)}
-      className={`hackwindow calc ${tab === 'prog' ? 'prog' : ''} ${focused ? 'focused' : ''}`}
-      style={{ left: xy.x, top: xy.y, zIndex: 5000 }}
+      className={`hackwindow calc ${tab === 'prog' ? 'prog' : ''} ${focused ? 'focused' : ''} ${mobile ? 'mobile-sheet' : ''}`}
+      style={mobile ? undefined : { left: xy.x, top: xy.y, zIndex: 5000 }}
     >
-      <div className="windowbar" onMouseDown={onDown}>
-        <span className="dot r" onMouseDown={(e) => e.stopPropagation()} onClick={onClose} title="close" />
+      <div
+        className="windowbar"
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerUp}
+      >
+        <span className="dot r" onPointerDown={(e) => e.stopPropagation()} onClick={onClose} title="close" />
         <span className="dot y" />
         <span className="dot g" />
         <span className="wtitle">calc.exe</span>
-        <span className="calc-tabs" onMouseDown={(e) => e.stopPropagation()}>
+        <span className="calc-tabs" onPointerDown={(e) => e.stopPropagation()}>
           <button
             type="button"
             className={`calc-tab ${tab === 'prog' ? 'on' : ''}`}
@@ -213,6 +227,16 @@ export default function Calculator({ onClose }) {
           >
             STD
           </button>
+          {mobile ? (
+            <button
+              type="button"
+              className="calc-tab sheet-close-btn"
+              onClick={onClose}
+              aria-label="Close calculator"
+            >
+              ✕
+            </button>
+          ) : null}
         </span>
       </div>
 
@@ -238,6 +262,11 @@ export default function Calculator({ onClose }) {
               value={rawVal}
               onChange={(e) => setRawVal(e.target.value)}
               placeholder={baseIn === 'hex' ? 'FF' : baseIn === 'bin' ? '10110' : '255'}
+              inputMode={baseIn === 'hex' ? 'text' : 'numeric'}
+              autoComplete="off"
+              autoCorrect="off"
+              autoCapitalize="off"
+              spellCheck={false}
             />
           </div>
           <div className="cp-readouts">
@@ -262,6 +291,7 @@ export default function Calculator({ onClose }) {
             <input
               className="cp-bit-in"
               type="number"
+              inputMode="numeric"
               value={bitA}
               onChange={(e) => setBitA(e.target.value)}
               placeholder="A"
@@ -277,6 +307,7 @@ export default function Calculator({ onClose }) {
             <input
               className="cp-bit-in"
               type="number"
+              inputMode="numeric"
               value={bitB}
               onChange={(e) => setBitB(e.target.value)}
               placeholder="B"

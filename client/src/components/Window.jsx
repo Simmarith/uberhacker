@@ -10,7 +10,9 @@ import PhishHunter from './PhishHunter.jsx';
 import { AccessControl, HashHunt, PacketSniffer } from './ChoiceGames.jsx';
 import { playWrong } from '../sound';
 
-export default function Window({ win, onFocus }) {
+const NUMERIC_INPUT_TYPES = new Set(['xor', 'hexToDec', 'binToDec']);
+
+export default function Window({ win, onFocus, mobile = false }) {
   const { id, challenge, pos, z, solved } = win;
   const [value, setValue] = useState('');
   const [shake, setShake] = useState(false);
@@ -26,8 +28,9 @@ export default function Window({ win, onFocus }) {
     setXy(pos);
   }, [pos.x, pos.y, pos.arranged]);
 
-  // Nudge back inside viewport if any edge clips off-screen
+  // Nudge back inside viewport if any edge clips off-screen (desktop floating mode)
   useEffect(() => {
+    if (mobile) return;
     const el = rootRef.current;
     if (!el) return;
     const TASKBAR = 52;
@@ -38,7 +41,7 @@ export default function Window({ win, onFocus }) {
       const y = Math.min(Math.max(8, p.y), maxY);
       return x === p.x && y === p.y ? p : { ...p, x, y };
     });
-  }, [pos.arranged]);
+  }, [pos.arranged, mobile]);
 
   // Subtle live elapsed timer in titlebar
   useEffect(() => {
@@ -50,11 +53,11 @@ export default function Window({ win, onFocus }) {
   }, [solved]);
 
   useEffect(() => {
-    if (solved || !inputRef.current) return;
+    if (mobile || solved || !inputRef.current) return;
     const active = document.activeElement;
     if (active && active !== inputRef.current && active !== document.body) return;
     inputRef.current.focus();
-  }, [solved]);
+  }, [solved, mobile]);
 
   const sendAnswer = (val, onWrong) => {
     if (solved || !String(val).trim()) return;
@@ -73,33 +76,49 @@ export default function Window({ win, onFocus }) {
     sendAnswer(value, () => setValue(''));
   };
 
-  const onDown = (e) => {
+  const onPointerDown = (e) => {
+    if (mobile) return;
     onFocus(id);
-    drag.current = { dx: e.clientX - xy.x, dy: e.clientY - xy.y };
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
+    drag.current = { pointerId: e.pointerId, dx: e.clientX - xy.x, dy: e.clientY - xy.y };
+    try {
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    } catch {
+      // ignore
+    }
   };
-  const onMove = (e) => {
-    if (!drag.current) return;
+  const onPointerMove = (e) => {
+    if (!drag.current || drag.current.pointerId !== e.pointerId) return;
     setXy({
       x: Math.max(0, e.clientX - drag.current.dx),
       y: Math.max(0, e.clientY - drag.current.dy),
     });
   };
-  const onUp = () => {
+  const onPointerUp = (e) => {
+    if (!drag.current || drag.current.pointerId !== e.pointerId) return;
     drag.current = null;
-    window.removeEventListener('mousemove', onMove);
-    window.removeEventListener('mouseup', onUp);
+    try {
+      e.currentTarget.releasePointerCapture?.(e.pointerId);
+    } catch {
+      // ignore
+    }
   };
+
+  const inputMode = NUMERIC_INPUT_TYPES.has(challenge.type) ? 'numeric' : 'text';
 
   return (
     <div
       ref={rootRef}
-      className={`hackwindow ${shake ? 'shake' : ''} ${solved ? (solved.youWon ? 'solved solved-you' : 'solved') : ''}`}
-      style={{ left: xy.x, top: xy.y, zIndex: z }}
-      onMouseDown={() => onFocus(id)}
+      className={`hackwindow ${mobile ? 'mobile-win' : ''} ${shake ? 'shake' : ''} ${solved ? (solved.youWon ? 'solved solved-you' : 'solved') : ''}`}
+      style={mobile ? undefined : { left: xy.x, top: xy.y, zIndex: z }}
+      onPointerDown={mobile ? undefined : () => onFocus(id)}
     >
-      <div className="windowbar" onMouseDown={onDown}>
+      <div
+        className="windowbar"
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerUp}
+      >
         <span className="dot r" />
         <span className="dot y" />
         <span className="dot g" />
@@ -127,7 +146,7 @@ export default function Window({ win, onFocus }) {
         <div className="windowbody">
           <p className="prompt">{challenge.prompt}</p>
           {challenge.type === 'fastType' ? (
-            <FastType challenge={challenge} onAnswer={sendAnswer} />
+            <FastType challenge={challenge} onAnswer={sendAnswer} autoFocus={!mobile} />
           ) : challenge.type === 'cipherCrack' ? (
             <CipherCrack challenge={challenge} onAnswer={sendAnswer} />
           ) : challenge.type === 'hexMatrix' ? (
@@ -151,10 +170,17 @@ export default function Window({ win, onFocus }) {
                 ref={inputRef}
                 value={value}
                 onChange={(e) => setValue(e.target.value)}
-                placeholder="answer + enter"
+                placeholder="answer"
+                inputMode={inputMode}
+                enterKeyHint="send"
                 autoComplete="off"
+                autoCorrect="off"
+                autoCapitalize="off"
                 spellCheck={false}
               />
+              <button type="submit" className="submit-inline" aria-label="Submit answer">
+                ↵
+              </button>
             </form>
           )}
           <p className="hintline">// {challenge.hint}</p>
