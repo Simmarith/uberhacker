@@ -367,7 +367,7 @@ const generators = {
       prompt: 'Intercepted cipher — rotate shift until readable:',
       answer: plaintext,
       hint: 'Slide the ROT offset (or press ←/→) until English appears, then hit Decrypt.',
-      data: { ciphertext, maxShift },
+      data: { ciphertext, maxShift, _shift: shift },
     };
   },
 

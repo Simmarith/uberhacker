@@ -201,8 +201,11 @@ class Room {
   }
 
   static safe(challenge) {
-    const { _answer, ...rest } = challenge;
-    return rest;
+    const out = {};
+    for (const [k, v] of Object.entries(challenge)) {
+      if (!k.startsWith('_')) out[k] = v;
+    }
+    return out;
   }
 
   openChallenges() {
