@@ -1,42 +1,39 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { playDialClick, playStepHit } from '../sound';
 
-// Ports run 1..9999; the dial wraps modulo 10000. One full rotation moves the
-// value by PER_TURN, so reaching a 4-digit port takes many spins.
 const SLOTS = 10000;
 const PER_TURN = 100;
 
-// A safe-style rotary dial. The player reproduces a target sequence of ports
-// by dialling each one and "knocking" it. Spin the dial (drag in circles, as
-// many turns as needed) for coarse movement, fine-tune with the +/- buttons,
-// arrow keys, or the scroll wheel.
 export default function PortKnock({ challenge, onAnswer }) {
   const targets = challenge.ports || [];
-  // Difficulty sets how far below the current target the dial starts; the
-  // player spins up from there to reach it.
   const offset = challenge.knockOffset ?? PER_TURN;
   const [value, setValue] = useState(0);
   const [knocked, setKnocked] = useState([]);
   const rootRef = useRef(null);
   const dialRef = useRef(null);
   const dragging = useRef(false);
-  const lastAng = useRef(0); // pointer angle at the previous drag sample
-  const acc = useRef(0); // fractional accumulated value while dragging
+  const lastAng = useRef(0);
+  const acc = useRef(0);
+  const lastSoundVal = useRef(0);
 
   useEffect(() => {
-    rootRef.current?.focus();
-  }, []);
+    setKnocked([]);
+    const active = document.activeElement;
+    if (!active || active === document.body) {
+      rootRef.current?.focus();
+    }
+  }, [challenge.id]);
 
-  // Park the dial `offset` ports below each target as it becomes current.
   const done = knocked.length;
   useEffect(() => {
     const t = targets[done];
     if (t == null) return;
     const start = (t - offset + SLOTS) % SLOTS;
     acc.current = start;
+    lastSoundVal.current = start;
     setValue(start);
-  }, [done]);
+  }, [done, challenge.id]);
 
-  // Pointer angle around the dial centre: 0 at the top, clockwise, in degrees.
   const pointerAngle = (e) => {
     const el = dialRef.current;
     const r = el.getBoundingClientRect();
@@ -48,13 +45,17 @@ export default function PortKnock({ challenge, onAnswer }) {
   const onMove = (e) => {
     if (!dragging.current) return;
     const ang = pointerAngle(e);
-    // Shortest signed delta so crossing the 0/360 seam doesn't jump a turn.
     let delta = ang - lastAng.current;
     if (delta > 180) delta -= 360;
     else if (delta < -180) delta += 360;
     lastAng.current = ang;
     acc.current = (acc.current + (delta / 360) * PER_TURN + SLOTS) % SLOTS;
-    setValue(Math.round(acc.current));
+    const rounded = Math.round(acc.current) % SLOTS;
+    if (Math.abs(rounded - lastSoundVal.current) >= 4) {
+      playDialClick(rounded);
+      lastSoundVal.current = rounded;
+    }
+    setValue(rounded);
   };
   const onUp = () => {
     dragging.current = false;
@@ -75,8 +76,10 @@ export default function PortKnock({ challenge, onAnswer }) {
     setValue((v) => {
       const next = (v + d + SLOTS) % SLOTS;
       acc.current = next;
+      playDialClick(next);
       return next;
     });
+
   const onWheel = (e) => {
     e.preventDefault();
     nudge(e.deltaY > 0 ? -1 : 1);
@@ -85,8 +88,10 @@ export default function PortKnock({ challenge, onAnswer }) {
   const knock = () => {
     const next = [...knocked, value];
     setKnocked(next);
+    if (value === targets[done]) {
+      playStepHit(next.length);
+    }
     if (next.length >= targets.length) {
-      // Wrong answer resets the sequence so the player can start over.
       onAnswer(next.join('-'), () => setKnocked([]));
     }
   };
@@ -108,6 +113,8 @@ export default function PortKnock({ challenge, onAnswer }) {
   };
 
   const angle = ((value % PER_TURN) / PER_TURN) * 360;
+  const currentTarget = targets[done];
+  const isLocked = currentTarget != null && value === currentTarget;
 
   return (
     <div className="portknock" ref={rootRef} tabIndex={0} onKeyDown={onKeyDown}>
@@ -122,23 +129,44 @@ export default function PortKnock({ challenge, onAnswer }) {
         ))}
       </div>
 
-      <div className="pk-dial" ref={dialRef} onMouseDown={onDown} onWheel={onWheel}>
-        {Array.from({ length: 10 }, (_, i) => (
-          <span key={i} className="pk-tick" style={{ transform: `rotate(${i * 36}deg)` }} />
+      <div
+        className={`pk-dial ${isLocked ? 'locked' : ''}`}
+        ref={dialRef}
+        onMouseDown={onDown}
+        onWheel={onWheel}
+      >
+        {Array.from({ length: 12 }, (_, i) => (
+          <span key={i} className="pk-tick" style={{ transform: `rotate(${i * 30}deg)` }} />
         ))}
         <span className="pk-pointer" style={{ transform: `rotate(${angle}deg)` }} />
         <span className="pk-readout">{value}</span>
       </div>
 
       <div className="pk-controls">
-        <button type="button" className="pk-step" onMouseDown={(e) => e.preventDefault()} onClick={() => nudge(-1)}>−</button>
-        <button type="button" className="pk-knock op" onMouseDown={(e) => e.preventDefault()} onClick={knock}>▸ knock</button>
-        <button type="button" className="pk-step" onMouseDown={(e) => e.preventDefault()} onClick={() => nudge(1)}>+</button>
+        <button type="button" className="pk-step" onMouseDown={(e) => e.preventDefault()} onClick={() => nudge(-10)}>
+          −10
+        </button>
+        <button type="button" className="pk-step" onMouseDown={(e) => e.preventDefault()} onClick={() => nudge(-1)}>
+          −
+        </button>
+        <button type="button" className={`pk-knock op ${isLocked ? 'ready' : ''}`} onMouseDown={(e) => e.preventDefault()} onClick={knock}>
+          ▸ knock
+        </button>
+        <button type="button" className="pk-step" onMouseDown={(e) => e.preventDefault()} onClick={() => nudge(1)}>
+          +
+        </button>
+        <button type="button" className="pk-step" onMouseDown={(e) => e.preventDefault()} onClick={() => nudge(10)}>
+          +10
+        </button>
       </div>
 
       <div className="pk-meta">
-        <span>port {Math.min(done + 1, targets.length)} / {targets.length}</span>
-        <button type="button" className="pk-reset" onClick={() => setKnocked([])} disabled={!done}>reset</button>
+        <span>
+          port {Math.min(done + 1, targets.length)} / {targets.length}
+        </span>
+        <button type="button" className="pk-reset" onClick={() => setKnocked([])} disabled={!done}>
+          reset
+        </button>
       </div>
     </div>
   );

@@ -1,85 +1,188 @@
-const { makeChallenge, checkAnswer, ALL_TYPES, CONVERSION_TYPES, DIFFICULTIES } = require('./challenges');
+const {
+  makeChallenge,
+  checkAnswer,
+  ALL_TYPES,
+  CONVERSION_TYPES,
+  DIFFICULTIES,
+  GAME_PRESETS,
+} = require('./challenges');
+const { BOT_TIERS, pickBotName, estimateBotSolveMs, randomQuip } = require('./bots');
 
-// Delay before a solved window is replaced by a fresh challenge, so players
-// can see who won before a new window pops up in its place.
-const REFILL_DELAY_MS = 1600;
+const REFILL_DELAY_MS = 1400;
+const MAX_BOTS = 5;
+
+function makeStats() {
+  return {
+    solved: 0,
+    wrong: 0,
+    streak: 0,
+    bestStreak: 0,
+    totalSolveMs: 0,
+    fastestMs: null,
+  };
+}
 
 class Room {
   constructor(code, io) {
     this.code = code;
     this.io = io;
-    this.players = new Map(); // socketId -> { id, name, score }
+    // id -> { id, name, score, isBot, tier, stats }
+    this.players = new Map();
     this.hostId = null;
     this.state = 'lobby'; // lobby | playing | over
-    this.public = false; // listed on the join page for anyone to find
+    this.public = false;
     this.config = {
-      targetScore: 5,
+      targetScore: 7,
       concurrent: 3,
-      types: ALL_TYPES,
+      types: GAME_PRESETS[0].types, // Party Mix default — approachable & fun!
       conversionTypes: CONVERSION_TYPES,
       difficultySettings: {},
       gameDifficulties: {},
       difficulty: 'normal',
     };
-    this.active = new Map(); // challengeId -> challenge (with _answer)
-    this.timers = new Set(); // pending refill timeouts
-    this.winner = null; // overall game winner
-    this.chat = []; // recent chat log: { id, name, text, ts, system }
-    this.chatSeq = 0; // monotonic message id counter
-    this.onGameEnded = null; // manager hook, fired when a game reaches "over"
+    this.active = new Map(); // challengeId -> { ...challenge, openedAt }
+    this.timers = new Set(); // refill timers
+    this.botTimers = new Map(); // challengeId -> Set<timeout>
+    this.winner = null;
+    this.lastMatchStats = null;
+    this.matchFastest = null; // { playerId, playerName, type, ms }
+    this.totalSolves = 0;
+    this.chat = [];
+    this.chatSeq = 0;
+    this.botSeq = 0;
+    this.onGameEnded = null;
+    this.lastWinnerId = null; // tracks consecutive solves across windows for streaks
   }
 
-  // Append a chat message, cap the log, and broadcast it live. A system
-  // message (join/leave notice) has no author and renders differently.
-  addChat({ socketId, text, system }) {
-    let name;
-    if (system) {
-      name = null;
-    } else {
-      const player = this.players.get(socketId);
-      if (!player) return; // not in this room
-      const clean = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 280);
-      if (!clean) return;
-      text = clean;
-      name = player.name;
+  addChat({ socketId, botName, text, system }) {
+    let name = null;
+    let senderId = null;
+    let isBot = false;
+
+    if (!system) {
+      if (botName) {
+        name = botName;
+        isBot = true;
+      } else {
+        const player = this.players.get(socketId);
+        if (!player) return;
+        const clean = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 280);
+        if (!clean) return;
+        text = clean;
+        name = player.name;
+        senderId = socketId;
+      }
     }
+
     const msg = {
       id: ++this.chatSeq,
-      senderId: system ? null : socketId,
+      senderId,
       name,
       text,
       ts: Date.now(),
       system: !!system,
+      isBot,
     };
     this.chat.push(msg);
-    if (this.chat.length > 50) this.chat.shift();
+    if (this.chat.length > 60) this.chat.shift();
     this.io.to(this.code).emit('chatMessage', msg);
   }
 
+  humanCount() {
+    let n = 0;
+    for (const p of this.players.values()) if (!p.isBot) n++;
+    return n;
+  }
+
+  botCount() {
+    let n = 0;
+    for (const p of this.players.values()) if (p.isBot) n++;
+    return n;
+  }
+
   isEmpty() {
-    return this.players.size === 0;
+    return this.humanCount() === 0;
   }
 
   addPlayer(socketId, name) {
-    this.players.set(socketId, { id: socketId, name, score: 0 });
+    this.players.set(socketId, {
+      id: socketId,
+      name,
+      score: 0,
+      isBot: false,
+      tier: null,
+      stats: makeStats(),
+    });
     if (!this.hostId) this.hostId = socketId;
   }
 
   removePlayer(socketId) {
     this.players.delete(socketId);
     if (socketId === this.hostId) {
-      // promote next remaining player to host
-      this.hostId = this.players.keys().next().value || null;
+      this.hostId = null;
+      for (const p of this.players.values()) {
+        if (!p.isBot) {
+          this.hostId = p.id;
+          break;
+        }
+      }
     }
+  }
+
+  addBot(tier = 'normal') {
+    if (this.botCount() >= MAX_BOTS) return null;
+    const validTier = BOT_TIERS[tier] ? tier : 'normal';
+    const existingNames = [...this.players.values()].map((p) => p.name);
+    const name = pickBotName(existingNames);
+    const id = `bot-${++this.botSeq}-${Math.floor(Math.random() * 9999)}`;
+    const bot = {
+      id,
+      name,
+      score: 0,
+      isBot: true,
+      tier: validTier,
+      stats: makeStats(),
+    };
+    this.players.set(id, bot);
+    this.addChat({
+      system: true,
+      text: `${name} [CPU · ${BOT_TIERS[validTier].label}] joined`,
+    });
+    this.broadcastState();
+    return bot;
+  }
+
+  removeBot(botId) {
+    const bot = this.players.get(botId);
+    if (!bot || !bot.isBot) return false;
+    this.players.delete(botId);
+    this.addChat({ system: true, text: `${bot.name} [CPU] disconnected` });
+    this.broadcastState();
+    return true;
+  }
+
+  setBotTier(botId, tier) {
+    const bot = this.players.get(botId);
+    if (!bot || !bot.isBot || !BOT_TIERS[tier]) return false;
+    bot.tier = tier;
+    this.broadcastState();
+    return true;
   }
 
   scoreboard() {
     return [...this.players.values()]
-      .map((p) => ({ id: p.id, name: p.name, score: p.score, isHost: p.id === this.hostId }))
-      .sort((a, b) => b.score - a.score);
+      .map((p) => ({
+        id: p.id,
+        name: p.name,
+        score: p.score,
+        isHost: p.id === this.hostId,
+        isBot: !!p.isBot,
+        tier: p.tier || null,
+        streak: p.stats ? p.stats.streak : 0,
+      }))
+      .sort((a, b) => b.score - a.score || (a.isBot === b.isBot ? 0 : a.isBot ? 1 : -1));
   }
 
-  // Public room snapshot for clients (no answers).
   snapshot() {
     return {
       code: this.code,
@@ -89,6 +192,7 @@ class Room {
       config: this.config,
       players: this.scoreboard(),
       winner: this.winner,
+      lastMatchStats: this.lastMatchStats,
     };
   }
 
@@ -96,89 +200,190 @@ class Room {
     this.io.to(this.code).emit('roomState', this.snapshot());
   }
 
-  // Strip the server-only answer before sending a challenge to clients.
   static safe(challenge) {
     const { _answer, ...rest } = challenge;
     return rest;
   }
 
-  // Active challenges, safe for clients (used for late joiners).
   openChallenges() {
     return [...this.active.values()].map(Room.safe);
+  }
+
+  clearChallengeBotTimers(challengeId) {
+    const set = this.botTimers.get(challengeId);
+    if (!set) return;
+    for (const t of set) clearTimeout(t);
+    this.botTimers.delete(challengeId);
   }
 
   clearTimers() {
     for (const t of this.timers) clearTimeout(t);
     this.timers.clear();
+    for (const set of this.botTimers.values()) {
+      for (const t of set) clearTimeout(t);
+    }
+    this.botTimers.clear();
   }
 
-  start(config = {}) {
-    if (this.players.size === 0) return;
+  applyConfig(config = {}) {
     this.config = {
       targetScore: clampInt(config.targetScore, 1, 50, this.config.targetScore),
       concurrent: clampInt(config.concurrent, 1, 6, this.config.concurrent),
       types: validTypes(config.types) || this.config.types,
       conversionTypes: validConversionTypes(config.conversionTypes) || this.config.conversionTypes,
-      difficultySettings: validDifficultySettings(config.difficultySettings),
-      gameDifficulties: validGameDifficulties(config.gameDifficulties),
+      difficultySettings:
+        config.difficultySettings !== undefined
+          ? validDifficultySettings(config.difficultySettings)
+          : this.config.difficultySettings,
+      gameDifficulties:
+        config.gameDifficulties !== undefined
+          ? validGameDifficulties(config.gameDifficulties)
+          : this.config.gameDifficulties,
       difficulty: DIFFICULTIES.includes(config.difficulty)
         ? config.difficulty
         : this.config.difficulty,
     };
+  }
+
+  updateConfig(config = {}) {
+    if (this.state === 'playing') return;
+    this.applyConfig(config);
+    this.broadcastState();
+  }
+
+  start(config = {}) {
+    if (this.humanCount() === 0) return;
+    this.applyConfig(config);
     this.clearTimers();
     this.active.clear();
-    for (const p of this.players.values()) p.score = 0;
+    for (const p of this.players.values()) {
+      p.score = 0;
+      p.stats = makeStats();
+    }
     this.winner = null;
+    this.lastMatchStats = null;
+    this.matchFastest = null;
+    this.totalSolves = 0;
+    this.lastWinnerId = null;
     this.state = 'playing';
     this.broadcastState();
     this.refill();
   }
 
-  // Spawn one challenge and broadcast its window.
-  spawnChallenge() {
-    if (this.state !== 'playing') return;
-    const type = this.config.types[Math.floor(Math.random() * this.config.types.length)];
-    const ch = makeChallenge(type, this.config.gameDifficulties[type] || this.config.difficulty, this.config.conversionTypes, this.config.difficultySettings[type]);
-    this.active.set(ch.id, ch);
-    this.io.to(this.code).emit('challengeOpen', { ...Room.safe(ch), startedAt: Date.now() });
+  scheduleBotsForChallenge(challenge) {
+    const bots = [...this.players.values()].filter((p) => p.isBot);
+    if (!bots.length) return;
+    const set = new Set();
+    this.botTimers.set(challenge.id, set);
+
+    for (const bot of bots) {
+      const delay = estimateBotSolveMs(bot, challenge, this.config.concurrent);
+      const t = setTimeout(() => {
+        set.delete(t);
+        if (this.state !== 'playing') return;
+        if (!this.active.has(challenge.id)) return;
+        if (!this.players.has(bot.id)) return;
+        this.submitAnswer(bot.id, challenge.id, challenge._answer);
+      }, delay);
+      set.add(t);
+    }
   }
 
-  // Keep the active set topped up to the configured concurrent count.
+  spawnChallenge() {
+    if (this.state !== 'playing') return;
+    // Slight variety bias: try not to duplicate an already-open game type if pool has room
+    const openTypes = new Set([...this.active.values()].map((c) => c.gameType));
+    const freshPool = this.config.types.filter((t) => !openTypes.has(t));
+    const pool = freshPool.length ? freshPool : this.config.types;
+    const type = pool[Math.floor(Math.random() * pool.length)];
+
+    const ch = makeChallenge(
+      type,
+      this.config.gameDifficulties[type] || this.config.difficulty,
+      this.config.conversionTypes,
+      this.config.difficultySettings[type]
+    );
+    ch.openedAt = Date.now();
+    this.active.set(ch.id, ch);
+    this.io.to(this.code).emit('challengeOpen', { ...Room.safe(ch), startedAt: ch.openedAt });
+    this.scheduleBotsForChallenge(ch);
+  }
+
   refill() {
     while (this.state === 'playing' && this.active.size < this.config.concurrent) {
       this.spawnChallenge();
     }
   }
 
-  // Returns 'correct' | 'wrong' | 'closed'
-  submitAnswer(socketId, challengeId, value) {
+  submitAnswer(playerId, challengeId, value) {
     if (this.state !== 'playing') return 'closed';
     const challenge = this.active.get(challengeId);
-    if (!challenge) return 'closed'; // already solved / stale window
-    const player = this.players.get(socketId);
+    if (!challenge) return 'closed';
+    const player = this.players.get(playerId);
     if (!player) return 'closed';
 
-    if (!checkAnswer(challenge, value)) return 'wrong';
+    if (!checkAnswer(challenge, value)) {
+      player.stats.wrong++;
+      return 'wrong';
+    }
 
     // First correct answer closes this window.
+    const solveMs = Math.max(100, Date.now() - (challenge.openedAt || Date.now()));
     player.score++;
+    player.stats.solved++;
+    player.stats.totalSolveMs += solveMs;
+    if (player.stats.fastestMs === null || solveMs < player.stats.fastestMs) {
+      player.stats.fastestMs = solveMs;
+    }
+
+    // Update streaks: continuing player builds streak, others reset
+    for (const p of this.players.values()) {
+      if (p.id === playerId) {
+        p.stats.streak++;
+        if (p.stats.streak > p.stats.bestStreak) p.stats.bestStreak = p.stats.streak;
+      } else {
+        p.stats.streak = 0;
+      }
+    }
+    this.lastWinnerId = playerId;
+    this.totalSolves++;
+
+    if (!this.matchFastest || solveMs < this.matchFastest.ms) {
+      this.matchFastest = {
+        playerId,
+        playerName: player.name,
+        isBot: !!player.isBot,
+        type: challenge.type,
+        ms: solveMs,
+      };
+    }
+
     this.active.delete(challengeId);
+    this.clearChallengeBotTimers(challengeId);
 
     this.io.to(this.code).emit('roundResult', {
       challengeId,
+      type: challenge.type,
       answer: challenge._answer,
-      winnerId: socketId,
+      winnerId: playerId,
       winnerName: player.name,
+      winnerIsBot: !!player.isBot,
+      solveMs,
+      streak: player.stats.streak,
     });
 
+    // Occasional charming CPU streak banter
+    if (player.isBot && player.stats.streak === 3 && Math.random() < 0.7) {
+      this.addChat({ botName: player.name, text: randomQuip('streak') });
+    }
+
     if (player.score >= this.config.targetScore) {
-      this.endGame({ id: socketId, name: player.name, score: player.score });
+      this.endGame({ id: playerId, name: player.name, score: player.score, isBot: !!player.isBot });
       return 'correct';
     }
 
     this.broadcastState();
 
-    // Refill the slot after a short delay so the solved window can flash first.
     const t = setTimeout(() => {
       this.timers.delete(t);
       this.refill();
@@ -187,13 +392,64 @@ class Room {
     return 'correct';
   }
 
+  buildMatchStats() {
+    const standings = [...this.players.values()]
+      .map((p) => {
+        const attempts = p.stats.solved + p.stats.wrong;
+        return {
+          id: p.id,
+          name: p.name,
+          isBot: !!p.isBot,
+          tier: p.tier || null,
+          score: p.score,
+          solved: p.stats.solved,
+          wrong: p.stats.wrong,
+          accuracy: attempts > 0 ? Math.round((p.stats.solved / attempts) * 100) : 100,
+          avgMs: p.stats.solved > 0 ? Math.round(p.stats.totalSolveMs / p.stats.solved) : null,
+          fastestMs: p.stats.fastestMs,
+          bestStreak: p.stats.bestStreak,
+        };
+      })
+      .sort((a, b) => b.score - a.score || (a.avgMs || 999999) - (b.avgMs || 999999));
+
+    let bestStreakHolder = null;
+    for (const s of standings) {
+      if (s.bestStreak >= 2 && (!bestStreakHolder || s.bestStreak > bestStreakHolder.streak)) {
+        bestStreakHolder = { name: s.name, streak: s.bestStreak };
+      }
+    }
+
+    return {
+      totalSolves: this.totalSolves,
+      fastest: this.matchFastest,
+      bestStreak: bestStreakHolder,
+      standings,
+    };
+  }
+
   endGame(winner) {
     this.clearTimers();
     this.active.clear();
     this.state = 'over';
     this.winner = winner;
+    this.lastMatchStats = this.buildMatchStats();
+
+    // Bot post-match GG
+    const bots = [...this.players.values()].filter((p) => p.isBot);
+    if (bots.length) {
+      const speaker = winner.isBot
+        ? this.players.get(winner.id)
+        : bots[Math.floor(Math.random() * bots.length)];
+      if (speaker) {
+        this.addChat({
+          botName: speaker.name,
+          text: randomQuip(winner.isBot ? 'win' : 'lose'),
+        });
+      }
+    }
+
     this.broadcastState();
-    this.io.to(this.code).emit('gameOver', winner);
+    this.io.to(this.code).emit('gameOver', { winner, stats: this.lastMatchStats });
     if (this.onGameEnded) this.onGameEnded();
   }
 
@@ -227,7 +483,9 @@ function validConversionTypes(types) {
 function validDifficultySettings(settings) {
   const source = settings && typeof settings === 'object' ? settings : {};
   return Object.fromEntries(
-    ALL_TYPES.map((type) => [type, validOneDifficultySettings(source[type])]).filter(([, value]) => Object.keys(value).length)
+    ALL_TYPES.map((type) => [type, validOneDifficultySettings(source[type])]).filter(
+      ([, value]) => Object.keys(value).length
+    )
   );
 }
 
@@ -239,17 +497,34 @@ function validOneDifficultySettings(source) {
   };
   const out = {};
   for (const [key, min, max] of [
-    ['words', 1, 10], ['maxNum', 1, 65535], ['bits', 1, 16], ['xorMax', 1, 65535],
-    ['knockPorts', 1, 8], ['knockOffset', 0, 5000], ['choices', 2, 6], ['hashPrefix', 1, 32],
+    ['words', 1, 10],
+    ['maxNum', 1, 65535],
+    ['bits', 1, 16],
+    ['xorMax', 1, 65535],
+    ['knockPorts', 1, 8],
+    ['knockOffset', 0, 5000],
+    ['choices', 2, 6],
+    ['hashPrefix', 1, 32],
+    ['cipherShiftMax', 2, 25],
+    ['matrixSize', 3, 7],
+    ['matrixSeq', 2, 6],
   ]) {
     const value = int(key, min, max);
     if (value !== undefined) out[key] = value;
   }
   const commits = int('commits', 2, 30);
   const prefix = int('prefix', 1, 10);
-  if (commits !== undefined || prefix !== undefined) out.reparent = { ...(commits !== undefined && { commits }), ...(prefix !== undefined && { prefix }) };
+  if (commits !== undefined || prefix !== undefined) {
+    out.reparent = {
+      ...(commits !== undefined && { commits }),
+      ...(prefix !== undefined && { prefix }),
+    };
+  }
   if (typeof source.cidrs === 'string') {
-    const cidrs = source.cidrs.split(',').map((value) => parseInt(value.trim(), 10)).filter((value) => Number.isInteger(value) && value >= 1 && value <= 30);
+    const cidrs = source.cidrs
+      .split(',')
+      .map((value) => parseInt(value.trim(), 10))
+      .filter((value) => Number.isInteger(value) && value >= 1 && value <= 30);
     if (cidrs.length) out.cidrs = [...new Set(cidrs)];
   }
   return out;
@@ -258,17 +533,22 @@ function validOneDifficultySettings(source) {
 function validGameDifficulties(difficulties) {
   if (!difficulties || typeof difficulties !== 'object') return {};
   return Object.fromEntries(
-    ALL_TYPES.filter((type) => DIFFICULTIES.includes(difficulties[type])).map((type) => [type, difficulties[type]])
+    ALL_TYPES.filter((type) => DIFFICULTIES.includes(difficulties[type])).map((type) => [
+      type,
+      difficulties[type],
+    ])
   );
 }
+
+const ROOM_PREFIXES = ['NODE', 'ROOT', 'ZERO', 'HACK', 'CYBR', 'PORT', 'BYTE', 'KERN', 'SOCK', 'GRID'];
 
 class RoomManager {
   constructor(io, opts = {}) {
     this.io = io;
     this.rooms = new Map();
     this._onGameEnded = opts.onGameEnded || null;
-    this._publicTimer = null; // trailing debounce timer for public-list broadcasts
-    this._publicKey = ''; // signature of the last public list we actually sent (empty at boot)
+    this._publicTimer = null;
+    this._publicKey = '';
   }
 
   get(code) {
@@ -291,36 +571,63 @@ class RoomManager {
     this.rooms.delete(code);
   }
 
-  // Public rooms still waiting in the lobby, for the join-page browser.
+  generateCode() {
+    for (let i = 0; i < 30; i++) {
+      const code = `${ROOM_PREFIXES[Math.floor(Math.random() * ROOM_PREFIXES.length)]}${Math.floor(10 + Math.random() * 89)}`;
+      if (!this.rooms.has(code)) return code;
+    }
+    return `RM${Math.floor(1000 + Math.random() * 8999)}`;
+  }
+
+  // Pick the best open public lobby with humans waiting, or null.
+  findBestPublicLobby() {
+    const candidates = [...this.rooms.values()]
+      .filter((r) => r.public && r.state !== 'playing' && r.humanCount() > 0)
+      .sort((a, b) => b.humanCount() - a.humanCount());
+    return candidates[0] || null;
+  }
+
+  // Public rooms (both waiting in lobby/over AND currently playing so players
+  // can see live activity and jump in!).
   publicList() {
     return [...this.rooms.values()]
-      .filter((r) => r.public && r.state === 'lobby')
-      .map((r) => ({ code: r.code, players: r.players.size }))
-      .sort((a, b) => a.code.localeCompare(b.code));
+      .filter((r) => r.public && r.humanCount() > 0)
+      .map((r) => {
+        const host = r.players.get(r.hostId);
+        const topScore = Math.max(0, ...[...r.players.values()].map((p) => p.score));
+        return {
+          code: r.code,
+          state: r.state,
+          humans: r.humanCount(),
+          bots: r.botCount(),
+          players: r.players.size,
+          hostName: host ? host.name : 'anon',
+          difficulty: r.config.difficulty,
+          targetScore: r.config.targetScore,
+          topScore,
+          gameCount: r.config.types.length,
+        };
+      })
+      .sort((a, b) => {
+        // Waiting lobbies first, then by human count descending
+        const aWait = a.state !== 'playing' ? 0 : 1;
+        const bWait = b.state !== 'playing' ? 0 : 1;
+        if (aWait !== bWait) return aWait - bWait;
+        if (b.humans !== a.humans) return b.humans - a.humans;
+        return a.code.localeCompare(b.code);
+      });
   }
 
-  // Cheap signature of the current public-lobby list so no-op broadcasts (a
-  // player joining/leaving a *private* room, toggles that don't change the
-  // visible list) are skipped instead of re-sent to every connected socket.
   _publicListKey() {
-    let key = '';
-    for (const [code, r] of this.rooms) {
-      if (r.public && r.state === 'lobby') key += `${code}:${r.players.size};`;
-    }
-    return key;
+    return JSON.stringify(this.publicList());
   }
 
-  // Push the public-room list to every connected client (joined or not).
-  // Trailing-edge debounce coalesces bursts — N players joining at once within
-  // the window becomes a single emit, not N — and _emitPublic skips the fanout
-  // entirely when the list didn't visibly change (players joining/leaving a
-  // private room, host toggles that don't alter the visible list).
   broadcastPublic() {
     if (this._publicTimer) clearTimeout(this._publicTimer);
     this._publicTimer = setTimeout(() => {
       this._publicTimer = null;
       this._emitPublic();
-    }, 100);
+    }, 80);
   }
 
   _emitPublic() {

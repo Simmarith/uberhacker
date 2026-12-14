@@ -1,13 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 
-// Shared chat used in both the lobby and the live game.
-//   mode="lobby" → docked panel in the lobby sidebar
-//   mode="game"  → floating, draggable, collapsible window in the corner
 export default function Chat({ messages, onSend, you, mode }) {
   const [text, setText] = useState('');
-  const [open, setOpen] = useState(true); // game mode: expanded vs minimized
+  const [open, setOpen] = useState(true);
   const [unread, setUnread] = useState(0);
-  const [xy, setXy] = useState(null); // game mode: null until first measured
+  const [xy, setXy] = useState(null);
   const logRef = useRef(null);
   const rootRef = useRef(null);
   const drag = useRef(null);
@@ -15,23 +12,20 @@ export default function Chat({ messages, onSend, you, mode }) {
 
   const isGame = mode === 'game';
 
-  // Park the window in the bottom-right corner once we know its size.
   useEffect(() => {
     if (!isGame || xy || !rootRef.current) return;
     const el = rootRef.current;
-    const TASKBAR = 52;
+    const TASKBAR = 54;
     setXy({
       x: Math.max(0, window.innerWidth - el.offsetWidth - 16),
       y: Math.max(0, window.innerHeight - el.offsetHeight - TASKBAR - 8),
     });
   }, [isGame, xy, open]);
 
-  // Stick to the bottom as messages arrive (when the log is visible).
   useEffect(() => {
     if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
   }, [messages, open]);
 
-  // Track unread count while a game-mode window is minimized.
   useEffect(() => {
     if (isGame && !open) {
       const added = messages.length - lastSeen.current;
@@ -50,7 +44,6 @@ export default function Chat({ messages, onSend, you, mode }) {
     setText('');
   };
 
-  // ---- dragging (game mode only) ----
   const onDown = (e) => {
     if (!isGame) return;
     const base = xy || { x: 0, y: 0 };
@@ -74,13 +67,19 @@ export default function Chat({ messages, onSend, you, mode }) {
   const log = (
     <div className="chat-log" ref={logRef}>
       {messages.length === 0 ? (
-        <div className="chat-empty">// no messages yet</div>
+        <div className="chat-empty">// encrypted channel open</div>
       ) : (
         messages.map((m) =>
           m.system ? (
-            <div key={m.id} className="chat-msg system">// {m.text}</div>
+            <div key={m.id} className="chat-msg system">
+              // {m.text}
+            </div>
           ) : (
-            <div key={m.id} className={`chat-msg ${m.senderId === you ? 'me' : ''}`}>
+            <div
+              key={m.id}
+              className={`chat-msg ${m.senderId === you ? 'me' : ''} ${m.isBot ? 'bot-msg' : ''}`}
+            >
+              {m.isBot ? <span className="cpu-badge small">CPU</span> : null}
               <span className="chat-name">{m.name}:</span>
               <span className="chat-text">{m.text}</span>
             </div>
@@ -105,14 +104,13 @@ export default function Chat({ messages, onSend, you, mode }) {
   if (!isGame) {
     return (
       <div className="chat docked">
-        <div className="chat-head">team chat</div>
+        <div className="chat-head">room chat</div>
         {log}
         {form}
       </div>
     );
   }
 
-  // ---- game mode: floating window ----
   return (
     <div
       ref={rootRef}
@@ -133,7 +131,8 @@ export default function Chat({ messages, onSend, you, mode }) {
           title={open ? 'minimize' : 'open'}
           style={{ cursor: 'pointer' }}
         />
-        <span className="dot y" /><span className="dot r" />
+        <span className="dot y" />
+        <span className="dot r" />
         <span className="wtitle">chat.log{!open && unread ? ` (${unread})` : ''}</span>
         <button
           type="button"

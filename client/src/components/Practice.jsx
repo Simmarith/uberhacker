@@ -1,53 +1,72 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { socket } from '../socket';
 import { typeLabel } from './Scoreboard.jsx';
+import FastType from './FastType.jsx';
+import CipherCrack from './CipherCrack.jsx';
+import HexMatrix from './HexMatrix.jsx';
 import PortKnock from './PortKnock.jsx';
 import GitReparent from './GitReparent.jsx';
 import PhishHunter from './PhishHunter.jsx';
 import { AccessControl, HashHunt, PacketSniffer } from './ChoiceGames.jsx';
+import { playWin, playWrong } from '../sound';
 
-// Inline lobby practice panel: pick a game, get a real (unscored) instance from
-// the server, answer it, get instant feedback, pull a fresh one. Reuses the
-// same input components and verification path as the live game.
-export default function Practice({ types, difficulties, defaultDifficulty }) {
-  const [type, setType] = useState(types[0]);
+export default function Practice({
+  types,
+  difficulties,
+  defaultDifficulty,
+  initialType,
+  meta = {},
+}) {
+  const [type, setType] = useState(initialType || types[0] || 'fastType');
   const [difficulty, setDifficulty] = useState(defaultDifficulty || 'normal');
   const [challenge, setChallenge] = useState(null);
-  const [result, setResult] = useState(null); // 'correct' | 'wrong' | null
+  const [result, setResult] = useState(null); // { status: 'correct' | 'wrong', ms }
+  const [streak, setStreak] = useState(0);
   const [value, setValue] = useState('');
   const [shake, setShake] = useState(false);
   const inputRef = useRef(null);
+  const openedAtRef = useRef(Date.now());
+
+  useEffect(() => {
+    if (initialType && types.includes(initialType)) {
+      setType(initialType);
+    }
+  }, [initialType, types]);
 
   const requestDemo = (t, d) => {
     socket.emit('demo', { type: t, difficulty: d }, (res) => {
       if (res && res.ok) {
         setChallenge(res.challenge);
+        openedAtRef.current = Date.now();
         setResult(null);
         setValue('');
       }
     });
   };
 
-  // (Re)fetch whenever the chosen game or difficulty changes.
   useEffect(() => {
-    requestDemo(type, difficulty);
+    if (type) requestDemo(type, difficulty);
   }, [type, difficulty]);
 
-  // Keep focus on the text input for the simple challenge types.
   useEffect(() => {
     if (challenge && !result) inputRef.current?.focus();
   }, [challenge, result]);
 
-  // Mirrors the (val, onWrong) contract PortKnock / GitReparent expect.
   const submit = (val, onWrong) => {
-    if (result === 'correct' || !String(val).trim()) return;
+    if (result?.status === 'correct' || !String(val).trim()) return;
     socket.emit('demoAnswer', { value: val }, (res) => {
       if (res && res.result === 'correct') {
-        setResult('correct');
+        const ms = Math.max(100, Date.now() - openedAtRef.current);
+        const nextStreak = streak + 1;
+        setStreak(nextStreak);
+        playWin(nextStreak);
+        setResult({ status: 'correct', ms });
       } else {
-        setResult('wrong');
+        setStreak(0);
+        playWrong();
+        setResult({ status: 'wrong' });
         setShake(true);
-        setTimeout(() => setShake(false), 400);
+        setTimeout(() => setShake(false), 380);
         onWrong && onWrong();
       }
     });
@@ -59,11 +78,13 @@ export default function Practice({ types, difficulties, defaultDifficulty }) {
   };
 
   const special = challenge && challenge.type;
+  const info = meta[type];
 
   return (
     <div className="practice">
       <div className="practice-head">
-        <span className="wtitle">PRACTICE :: warm up before the round</span>
+        <span className="wtitle">PRACTICE ARENA :: unscored warmup</span>
+        {streak > 0 ? <span className="practice-streak">🔥 {streak} streak</span> : null}
       </div>
 
       <div className="practice-pickers">
@@ -75,40 +96,55 @@ export default function Practice({ types, difficulties, defaultDifficulty }) {
               onClick={() => setType(t)}
               type="button"
             >
+              {meta[t]?.icon ? <span className="chip-icon">{meta[t].icon}</span> : null}
               {typeLabel(t)}
             </button>
           ))}
         </div>
-        <div className="typegrid">
-          {difficulties.map((d) => (
-            <button
-              key={d}
-              className={`chip ${difficulty === d ? 'on' : ''}`}
-              onClick={() => setDifficulty(d)}
-              type="button"
-            >
-              {d}
-            </button>
-          ))}
+        <div className="practice-diff-row">
+          <div className="typegrid">
+            {difficulties.map((d) => (
+              <button
+                key={d}
+                className={`chip ${difficulty === d ? 'on' : ''}`}
+                onClick={() => setDifficulty(d)}
+                type="button"
+              >
+                {d}
+              </button>
+            ))}
+          </div>
+          {info?.short ? <span className="practice-desc">{info.short}</span> : null}
         </div>
       </div>
 
       <div className={`practice-body ${shake ? 'shake' : ''}`}>
         {!challenge ? (
           <p className="hintline">// loading challenge…</p>
-        ) : result === 'correct' ? (
+        ) : result?.status === 'correct' ? (
           <div className="result">
-            <h2 className="good">you got it!</h2>
+            <h2 className="good">✓ Breached in {(result.ms / 1000).toFixed(2)}s!</h2>
             <div className="practice-actions">
-              <button className="chip on" type="button" onClick={() => requestDemo(type, difficulty)}>
-                ↻ next
+              <button
+                className="chip on"
+                type="button"
+                autoFocus
+                onClick={() => requestDemo(type, difficulty)}
+              >
+                ↻ next challenge
               </button>
             </div>
           </div>
         ) : (
           <>
             <p className="prompt">{challenge.prompt}</p>
-            {special === 'portKnock' ? (
+            {special === 'fastType' ? (
+              <FastType key={challenge.id} challenge={challenge} onAnswer={submit} />
+            ) : special === 'cipherCrack' ? (
+              <CipherCrack key={challenge.id} challenge={challenge} onAnswer={submit} />
+            ) : special === 'hexMatrix' ? (
+              <HexMatrix key={challenge.id} challenge={challenge} onAnswer={submit} />
+            ) : special === 'portKnock' ? (
               <PortKnock key={challenge.id} challenge={challenge} onAnswer={submit} />
             ) : special === 'gitReparent' ? (
               <GitReparent key={challenge.id} challenge={challenge} onAnswer={submit} />
@@ -128,13 +164,15 @@ export default function Practice({ types, difficulties, defaultDifficulty }) {
                   value={value}
                   onChange={(e) => setValue(e.target.value)}
                   placeholder="answer + enter"
+                  autoComplete="off"
+                  spellCheck={false}
                 />
               </form>
             )}
             <p className="hintline">// {challenge.hint}</p>
             <div className="practice-actions">
               <button className="chip" type="button" onClick={() => requestDemo(type, difficulty)}>
-                ↻ new
+                ↻ skip / new
               </button>
             </div>
           </>

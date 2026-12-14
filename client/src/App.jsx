@@ -3,10 +3,66 @@ import { socket } from './socket';
 import Join from './components/Join.jsx';
 import Lobby from './components/Lobby.jsx';
 import Desktop from './components/Desktop.jsx';
+import {
+  isMuted,
+  setMuted as setSoundMuted,
+  playSpawn,
+  playWin,
+  playOtherWin,
+  playGameStart,
+  playVictory,
+} from './sound';
+import { THEMES, applyTheme, getInitialTheme } from './theme';
 
-// How long a solved window stays on screen (flashing the winner) before it
-// disappears. Keep in rough sync with the server's REFILL_DELAY_MS.
-const CLOSE_AFTER_MS = 1400;
+const CLOSE_AFTER_MS = 1300;
+
+function readRoomFromUrl() {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const code = (params.get('room') || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 8);
+    return code;
+  } catch {
+    return '';
+  }
+}
+
+// Compute a smart, minimally-overlapping window position using candidate slots
+// that avoid existing windows, the top-left breach feed, and the bottom taskbar.
+function pickWindowPos(existingWindows) {
+  const WIN_W = Math.min(420, window.innerWidth - 24);
+  const WIN_H = 310;
+  const TASKBAR = 56;
+  const PAD = 16;
+  const maxX = Math.max(PAD, window.innerWidth - WIN_W - PAD);
+  const maxY = Math.max(PAD, window.innerHeight - WIN_H - TASKBAR);
+
+  let best = { x: PAD, y: PAD };
+  let bestScore = -Infinity;
+
+  for (let i = 0; i < 18; i++) {
+    const x = Math.round(PAD + Math.random() * Math.max(0, maxX - PAD));
+    const y = Math.round(PAD + Math.random() * Math.max(0, maxY - PAD));
+    let minDist = Infinity;
+    for (const w of existingWindows) {
+      const dx = (w.pos?.x || 0) - x;
+      const dy = (w.pos?.y || 0) - y;
+      const d = Math.hypot(dx, dy);
+      if (d < minDist) minDist = d;
+    }
+    if (existingWindows.length === 0) {
+      // First window spawns near comfortable center-left
+      return {
+        x: Math.round(Math.max(PAD, Math.min(maxX, window.innerWidth * 0.28 + (Math.random() - 0.5) * 100))),
+        y: Math.round(Math.max(PAD, Math.min(maxY, window.innerHeight * 0.16 + (Math.random() - 0.5) * 60))),
+      };
+    }
+    if (minDist > bestScore) {
+      bestScore = minDist;
+      best = { x, y };
+    }
+  }
+  return best;
+}
 
 export default function App() {
   const [joined, setJoined] = useState(false);
@@ -14,52 +70,138 @@ export default function App() {
   const [types, setTypes] = useState([]);
   const [conversionTypes, setConversionTypes] = useState([]);
   const [difficulties, setDifficulties] = useState(['easy', 'normal', 'hard']);
+  const [meta, setMeta] = useState({});
+  const [presets, setPresets] = useState([]);
   const [room, setRoom] = useState(null);
-  const [windows, setWindows] = useState([]); // [{ id, challenge, pos, z, solved }]
-  const [messages, setMessages] = useState([]); // chat log, survives lobby<->game
-  const [publicRooms, setPublicRooms] = useState([]); // public lobbies for the join page
-  const [gamesSinceRestart, setGamesSinceRestart] = useState(0); // finished games this boot
+  const [windows, setWindows] = useState([]);
+  const [messages, setMessages] = useState([]);
+  const [publicRooms, setPublicRooms] = useState([]);
+  const [loungeMessages, setLoungeMessages] = useState([]);
+  const [serverStats, setServerStats] = useState({ gamesSinceRestart: 0, online: 1 });
+  const [breachFeed, setBreachFeed] = useState([]);
+  const [pulseKey, setPulseKey] = useState(0);
+  const [initialRoom] = useState(() => readRoomFromUrl());
+  const [muted, setMutedState] = useState(() => isMuted());
+  const [theme, setThemeState] = useState(() => applyTheme(getInitialTheme()));
 
   const zRef = useRef(10);
-  const openCountRef = useRef(0);
+  const feedSeqRef = useRef(0);
+  const prevStateRef = useRef(null);
+  const arrangeSeqRef = useRef(0);
 
-  const nextPos = () => {
-    // Spawn at a random spot, clamped so the whole window stays on screen.
-    openCountRef.current++;
-    const WIN_W = 340; // .hackwindow width
-    const WIN_H = 260; // generous height estimate (content varies)
-    const TASKBAR = 48; // reserve footer height at the bottom
-    const maxX = Math.max(0, window.innerWidth - WIN_W);
-    const maxY = Math.max(0, window.innerHeight - WIN_H - TASKBAR);
-    return {
-      x: Math.round(Math.random() * maxX),
-      y: Math.round(Math.random() * maxY),
-    };
-  };
+  const toggleMute = useCallback(() => {
+    setMutedState((m) => setSoundMuted(!m));
+  }, []);
+
+  const selectTheme = useCallback((id) => {
+    setThemeState(applyTheme(id));
+  }, []);
+
+  const cycleTheme = useCallback(() => {
+    setThemeState((curr) => {
+      const idx = THEMES.findIndex((t) => t.id === curr);
+      const next = THEMES[(idx + 1) % THEMES.length].id;
+      return applyTheme(next);
+    });
+  }, []);
 
   const focusWindow = useCallback((id) => {
     setWindows((ws) => ws.map((w) => (w.id === id ? { ...w, z: ++zRef.current } : w)));
   }, []);
 
+  const tileWindows = useCallback(() => {
+    const arranged = ++arrangeSeqRef.current;
+    setWindows((ws) => {
+      const n = ws.length;
+      if (!n) return ws;
+      const cols = Math.min(n, Math.max(1, Math.floor((window.innerWidth - 32) / 430)));
+      const rows = Math.ceil(n / cols);
+      const cellW = (window.innerWidth - 32) / cols;
+      const cellH = (window.innerHeight - 96) / Math.max(1, rows);
+      return ws.map((w, idx) => {
+        const c = idx % cols;
+        const r = Math.floor(idx / cols);
+        return {
+          ...w,
+          pos: {
+            x: Math.round(16 + c * cellW + Math.max(0, (cellW - 420) / 2)),
+            y: Math.round(28 + r * cellH),
+            arranged,
+          },
+        };
+      });
+    });
+  }, []);
+
+  const applyCatalog = useCallback((data) => {
+    if (!data) return;
+    if (data.types) setTypes(data.types);
+    if (data.conversionTypes) setConversionTypes(data.conversionTypes);
+    if (data.difficulties) setDifficulties(data.difficulties);
+    if (data.meta) setMeta(data.meta);
+    if (data.presets) setPresets(data.presets);
+  }, []);
+
   useEffect(() => {
+    const onCatalog = (data) => applyCatalog(data);
+
     const onRoomState = (state) => {
+      const prev = prevStateRef.current;
+      prevStateRef.current = state.state;
       setRoom(state);
+      if (state.state === 'playing' && prev !== 'playing') {
+        playGameStart();
+        setBreachFeed([]);
+      }
       if (state.state !== 'playing') {
         setWindows([]);
-        openCountRef.current = 0;
       }
     };
+
     const onChallengeOpen = (c) => {
+      playSpawn();
       setWindows((ws) => {
         if (ws.some((w) => w.id === c.id)) return ws;
-        return [...ws, { id: c.id, challenge: c, pos: nextPos(), z: ++zRef.current, solved: null }];
+        return [...ws, { id: c.id, challenge: c, pos: pickWindowPos(ws), z: ++zRef.current, solved: null }];
       });
     };
+
     const onRoundResult = (r) => {
+      const youWon = r.winnerId === socket.id;
+      if (youWon) playWin(r.streak || 1);
+      else playOtherWin();
+      setPulseKey((k) => k + 1);
+
+      const feedId = ++feedSeqRef.current;
+      setBreachFeed((prev) => [
+        ...prev.slice(-3),
+        {
+          id: feedId,
+          winnerName: r.winnerName,
+          isBot: !!r.winnerIsBot,
+          type: r.type,
+          solveMs: r.solveMs || 0,
+          streak: r.streak || 1,
+          youWon,
+        },
+      ]);
+      setTimeout(() => {
+        setBreachFeed((prev) => prev.filter((item) => item.id !== feedId));
+      }, 4500);
+
       setWindows((ws) =>
         ws.map((w) =>
           w.id === r.challengeId
-            ? { ...w, solved: { winnerName: r.winnerName, youWon: r.winnerId === socket.id, answer: r.answer } }
+            ? {
+                ...w,
+                solved: {
+                  winnerName: r.winnerName,
+                  youWon,
+                  answer: r.answer,
+                  solveMs: r.solveMs,
+                  streak: r.streak,
+                },
+              }
             : w
         )
       );
@@ -67,20 +209,25 @@ export default function App() {
         setWindows((ws) => ws.filter((w) => w.id !== r.challengeId));
       }, CLOSE_AFTER_MS);
     };
-    const onGameOver = () => {
+
+    const onGameOver = (payload) => {
+      const winner = payload && payload.winner ? payload.winner : payload;
+      playVictory(winner && winner.id === socket.id);
       setWindows([]);
-      openCountRef.current = 0;
     };
+
     const onChatHistory = (log) => setMessages(Array.isArray(log) ? log : []);
     const onChatMessage = (m) =>
       setMessages((ms) => (ms.some((x) => x.id === m.id) ? ms : [...ms, m]));
     const onPublicRooms = (list) => setPublicRooms(Array.isArray(list) ? list : []);
+    const onLoungeHistory = (log) => setLoungeMessages(Array.isArray(log) ? log : []);
+    const onLoungeMessage = (m) =>
+      setLoungeMessages((ms) => (ms.some((x) => x.id === m.id) ? ms : [...ms.slice(-44), m]));
     const onServerStats = (stats) => {
-      if (stats && Number.isFinite(stats.gamesSinceRestart)) {
-        setGamesSinceRestart(stats.gamesSinceRestart);
-      }
+      if (stats && typeof stats === 'object') setServerStats(stats);
     };
 
+    socket.on('catalog', onCatalog);
     socket.on('roomState', onRoomState);
     socket.on('challengeOpen', onChallengeOpen);
     socket.on('roundResult', onRoundResult);
@@ -88,8 +235,12 @@ export default function App() {
     socket.on('chatHistory', onChatHistory);
     socket.on('chatMessage', onChatMessage);
     socket.on('publicRooms', onPublicRooms);
+    socket.on('loungeHistory', onLoungeHistory);
+    socket.on('loungeMessage', onLoungeMessage);
     socket.on('serverStats', onServerStats);
+
     return () => {
+      socket.off('catalog', onCatalog);
       socket.off('roomState', onRoomState);
       socket.off('challengeOpen', onChallengeOpen);
       socket.off('roundResult', onRoundResult);
@@ -97,30 +248,80 @@ export default function App() {
       socket.off('chatHistory', onChatHistory);
       socket.off('chatMessage', onChatMessage);
       socket.off('publicRooms', onPublicRooms);
+      socket.off('loungeHistory', onLoungeHistory);
+      socket.off('loungeMessage', onLoungeMessage);
       socket.off('serverStats', onServerStats);
     };
-  }, []);
+  }, [applyCatalog]);
 
   const sendChat = useCallback((text) => {
     socket.emit('chat', { text });
   }, []);
 
-  const join = useCallback((room, username) => {
-    socket.emit('join', { room, username }, (res) => {
+  const handleJoinAck = useCallback(
+    (res) => {
       if (res && res.ok) {
         setJoined(true);
         setYou(res.you);
-        if (res.types) setTypes(res.types);
-        if (res.conversionTypes) setConversionTypes(res.conversionTypes);
-        if (res.difficulties) setDifficulties(res.difficulties);
+        applyCatalog(res);
+        // Clean ?room= param from URL once joined
+        if (window.location.search) {
+          window.history.replaceState({}, '', window.location.pathname);
+        }
       } else {
         alert((res && res.error) || 'Could not join.');
       }
-    });
+    },
+    [applyCatalog]
+  );
+
+  const join = useCallback(
+    (roomCode, username) => {
+      socket.emit('join', { room: roomCode, username }, handleJoinAck);
+    },
+    [handleJoinAck]
+  );
+
+  const quickPlay = useCallback(
+    (username) => {
+      socket.emit('quickPlay', { username }, handleJoinAck);
+    },
+    [handleJoinAck]
+  );
+
+  const soloPlay = useCallback(
+    (username) => {
+      socket.emit('soloPlay', { username }, handleJoinAck);
+    },
+    [handleJoinAck]
+  );
+
+  const leaveRoom = useCallback(() => {
+    socket.emit('leave');
+    setJoined(false);
+    setRoom(null);
+    setWindows([]);
+    setMessages([]);
+    setBreachFeed([]);
+    prevStateRef.current = null;
   }, []);
 
   if (!joined || !room) {
-    return <Join onJoin={join} publicRooms={publicRooms} gamesSinceRestart={gamesSinceRestart} />;
+    return (
+      <Join
+        onJoin={join}
+        onQuickPlay={quickPlay}
+        onSoloPlay={soloPlay}
+        publicRooms={publicRooms}
+        loungeMessages={loungeMessages}
+        serverStats={serverStats}
+        initialRoom={initialRoom}
+        muted={muted}
+        onToggleMute={toggleMute}
+        theme={theme}
+        onSelectTheme={selectTheme}
+      />
+    );
   }
 
   const isHost = room.hostId === you;
@@ -133,13 +334,19 @@ export default function App() {
         isHost={isHost}
         windows={windows}
         onFocus={focusWindow}
+        onTile={tileWindows}
         messages={messages}
         onChat={sendChat}
+        breachFeed={breachFeed}
+        pulseKey={pulseKey}
+        muted={muted}
+        onToggleMute={toggleMute}
+        theme={theme}
+        onCycleTheme={cycleTheme}
       />
     );
   }
 
-  // lobby or over
   return (
     <Lobby
       room={room}
@@ -148,8 +355,16 @@ export default function App() {
       types={types}
       conversionTypes={conversionTypes}
       difficulties={difficulties}
+      meta={meta}
+      presets={presets}
       messages={messages}
       onChat={sendChat}
+      onLeave={leaveRoom}
+      serverStats={serverStats}
+      muted={muted}
+      onToggleMute={toggleMute}
+      theme={theme}
+      onSelectTheme={selectTheme}
     />
   );
 }
