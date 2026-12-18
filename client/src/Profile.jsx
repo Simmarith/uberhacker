@@ -36,7 +36,7 @@ export function SaveProvider({ children }) {
         const earned = rewards.filter(r => profile.earned.includes(r.id) && !previous.earned.includes(r.id));
         if (earned.length) {
           const extra = earned.length > 2 ? ' +' + (earned.length - 2) + ' more' : '';
-          message = 'Unlocked · ' + earned.slice(0, 2).map(r => r.name).join(' + ') + extra;
+          message = 'Unlocked · ' + earned.slice(0, 2).map(r => r.slot ? cosmeticName(r) : r.name).join(' + ') + extra;
         }
       }
       previous = profile;
@@ -83,6 +83,9 @@ export function Achievements({ home }) {
   const [category, setCategory] = useState('Career');
   if (!save) return null;
   const { profile: p, rewards, token } = save;
+  const earned = new Set(p.earned);
+  const cosmetics = rewards.filter(r => r.slot);
+  const showingCosmetics = category === 'Cosmetics';
   async function restore(e) {
     const file = e.target.files[0];
     e.target.value = '';
@@ -98,43 +101,76 @@ export function Achievements({ home }) {
   }
   return <>
     <button className="chip on util-btn" onClick={() => dialog.current.showModal()} aria-label="Achievements and saves">🏆 {p.earned.length}/{rewards.length}</button>
-    <dialog className="trophies" ref={dialog}>
+    <dialog className="trophies" ref={dialog} aria-label="Achievements">
       <button className="chip" style={{ float:'right' }} onClick={() => dialog.current.close()}>Close</button>
       <h2>Achievements</h2>
       <p>{p.earned.length} of {rewards.length} tiers complete</p>
-      <div className="achievement-groups" role="group" aria-label="Achievement categories">
+      <div className="achievement-groups" role="group" aria-label="Achievement menu sections">
         {Object.entries(categories).map(([name, stats]) => {
           const group = rewards.filter(r => stats.includes(r.stat));
           return <button key={name} className={'chip ' + (category === name ? 'on' : '')}
             aria-pressed={category === name} onClick={() => setCategory(name)}>
-            {name}<small>{group.filter(r => p.earned.includes(r.id)).length}/{group.length}</small>
+            {name}<small>{group.filter(r => earned.has(r.id)).length}/{group.length}</small>
           </button>;
         })}
+        <button className={'chip cosmetics-section ' + (showingCosmetics ? 'on' : '')}
+          aria-pressed={showingCosmetics} onClick={() => setCategory('Cosmetics')}>
+          Cosmetics <small>{cosmetics.filter(r => earned.has(r.id)).length}/{cosmetics.length} unlocked</small>
+        </button>
       </div>
-      {categories[category].map(stat => (
-        <Track key={stat} title={tracks[stat][0]} description={tracks[stat][1]} profile={p}
-          value={p[stat]} tiers={rewards.filter(r => r.stat === stat)} />
-      ))}
-      <details className="cosmetics">
-        <summary>Cosmetics · {rewards.filter(r => r.slot && p.earned.includes(r.id)).length} unlocked</summary>
-        {rewards.filter(r => r.slot).map(r => {
-          const active = p.gear[r.slot] === r.item;
-          return <div className="reward" key={r.id}>
-            <div><b className={r.slot === 'shader' ? r.item : ''}>{r.item}</b>
-              <small>{r.slot === 'effect' ? 'Clear effect' : r.slot}</small></div>
-            {p.earned.includes(r.id)
-              ? <button className={'chip ' + (active ? 'on' : '')} aria-pressed={active}
-                  aria-label={(active ? 'Unequip ' : 'Equip ') + r.item}
-                  onClick={() => change({ toggle:r.id })}>{active ? 'Unequip' : 'Equip'}</button>
-              : <small>{tracks[r.stat][0]} · {r.goal.toLocaleString()}</small>}
-          </div>;
-        })}
-      </details>
+      {showingCosmetics
+        ? <Cosmetics rewards={cosmetics} earned={earned} profile={p} />
+        : categories[category].map(stat => (
+          <Track key={stat} title={tracks[stat][0]} description={tracks[stat][1]} earned={earned}
+            value={p[stat]} tiers={rewards.filter(r => r.stat === stat)} />
+        ))}
       <p><a download="uberhacker.jwt" href={'data:text/plain,' + token}>↓ Export save</a></p>
       {home ? <label>Import save <input type="file" onChange={restore} /></label> : <small>Import from the home screen.</small>}
       <p role="status">{error || save.error}</p>
     </dialog>
   </>;
+}
+
+const cosmeticSlots = {
+  shader: 'Name shaders',
+  effect: 'Clear effects',
+  badge: 'Badges',
+};
+
+function cosmeticName(reward) {
+  return reward.label ?? (reward.slot === 'badge' ? reward.name : reward.item);
+}
+
+function Cosmetics({ rewards, earned, profile }) {
+  return Object.entries(cosmeticSlots).map(([slot, title]) => (
+    <section key={slot} className="cosmetic-group">
+      <h3>{title}</h3>
+      <ul>
+        {rewards.filter(r => r.slot === slot).map(r => {
+          const unlocked = earned.has(r.id);
+          const active = profile.gear[slot] === r.item;
+          const name = cosmeticName(r);
+          const goal = r.goal.toLocaleString();
+          return <li className="reward" key={r.id}>
+            <span className="reward-preview" aria-hidden="true">
+              {slot === 'shader' && <span className={'name-shader ' + r.item}>Aa</span>}
+              {slot === 'effect' && <span className={'reward-effect ' + r.item} />}
+              {slot === 'badge' && r.item}
+            </span>
+            <div className="reward-info">
+              <b>{name}</b>
+              <small>{tracks[r.stat][0]} · {unlocked ? goal : profile[r.stat].toLocaleString() + ' / ' + goal}</small>
+            </div>
+            {unlocked
+              ? <button className={'chip ' + (active ? 'on' : '')}
+                  aria-label={(active ? 'Unequip ' : 'Equip ') + name}
+                  onClick={() => change({ toggle: r.id })}>{active ? 'Unequip' : 'Equip'}</button>
+              : <small className="reward-locked">Locked</small>}
+          </li>;
+        })}
+      </ul>
+    </section>
+  ));
 }
 
 const categories = {
@@ -167,8 +203,8 @@ const tracks = {
   comeback: ['Against the odds', 'Set a record for the largest point deficit you overcome to win.'],
 };
 
-function Track({ title, description, profile, value, tiers }) {
-  const completed = tiers.filter(r => profile.earned.includes(r.id)).length;
+function Track({ title, description, earned, value, tiers }) {
+  const completed = tiers.filter(r => earned.has(r.id)).length;
   const next = tiers[completed];
   return <section className="track">
     <div><b>{title}</b><small>{next ? `Tier ${completed}/${tiers.length}` : '✓ Complete'}</small></div>

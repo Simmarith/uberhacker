@@ -68,7 +68,7 @@ test('legacy progress unlocks tiers and only cosmetic milestones can be equipped
   else process.env.SAVE_SECRET = old;
 
   const legacy = {
-    version: 1, wins: 9, clears: 9999, streak: 7, earned: ['win'], gear: { badge: '♛' },
+    version: 1, wins: 9, clears: 9999, streak: 7, practice: 9, earned: ['win'], gear: { badge: '♛' },
     loungeDays: 5, last_loungeDays: '2025-01-01',
   };
   const encode = obj => Buffer.from(JSON.stringify(obj)).toString('base64url');
@@ -83,20 +83,36 @@ test('legacy progress unlocks tiers and only cosmetic milestones can be equipped
   });
   const save = attach(socket, () => null, { allow: () => true });
   assert.equal(new Set(catalog.map(r => r.id)).size, 141);
+  assert.equal(catalog.filter(r => r.slot).length, 24);
+  assert.equal(catalog.find(r => r.id === 'practice-10').name, 'Warm-up 2');
   assert.deepEqual(profile.gear, legacy.gear);
   assert.ok(profile.earned.includes('five'));
   assert.ok(!profile.earned.includes('wins-10'));
+  assert.ok(profile.earned.includes('streak-7'));
+  assert.ok(!profile.earned.includes('practice-10'));
   assert.equal(profile.days, 0);
   assert.equal(profile.multiplayerDays, 5);
   assert.equal(profile.last_multiplayerDays, '2025-01-01');
   assert.ok(profile.earned.includes('multiplayerDays-5'));
   assert.equal(profile.loungeDays, undefined);
+  socket.emit('preferences', { toggle: 'practice-10' });
+  assert.deepEqual(profile.gear, legacy.gear);
   save.clear({ streak: 5, solved: 5, wrong: 0 }, true);
   assert.ok(profile.earned.includes('wins-10'));
   assert.ok(profile.earned.includes('infinity'));
   assert.ok(profile.earned.includes('perfect-1'));
   socket.emit('preferences', { toggle: 'wins-10' });
   assert.deepEqual(profile.gear, legacy.gear);
+  socket.emit('preferences', { toggle: 'streak-7' });
+  assert.equal(profile.gear.effect, 'Echo');
+  socket.emit('preferences', { toggle: 'five' });
+  assert.equal(profile.gear.shader, 'Solar');
+  save.practice();
+  assert.ok(profile.earned.includes('practice-10'));
+  socket.emit('preferences', { toggle: 'practice-10' });
+  assert.equal(profile.gear.shader, 'Terminal');
+  socket.emit('preferences', { toggle: 'practice-10' });
+  assert.equal(profile.gear.shader, '');
   save.clear({ streak: 1, solved: 1, wrong: 0 }, true);
   save.clear({ streak: 5, solved: 5, wrong: 1 }, true);
   assert.equal(profile.days, 1);
@@ -139,6 +155,11 @@ test('social, practice and comeback milestones follow accepted events', { timeou
   assert.equal((await practice(challenge.phrase)).result, 'closed');
   assert.equal(profile.practice, 1);
   assert.equal(profile.clears, 0);
+  assert.ok(profile.earned.includes('practice-1'));
+  const roster = once(host, 'roomState');
+  host.emit('preferences', { toggle: 'practice-1' });
+  const [room] = await roster;
+  assert.equal(room.players.find(player => player.id === host.id).gear.badge, '⌬');
 
   host.emit('chat', { text: 'GG' });
   host.emit('chat', { text: 'Hello' });

@@ -48,12 +48,13 @@ export default function Scoreboard({
       <ul>
         {players.map((p) => {
           const nextTier = TIER_CYCLE[(TIER_CYCLE.indexOf(p.tier || 'normal') + 1) % TIER_CYCLE.length];
+          const shader = p.gear?.shader;
           return (
             <li key={p.id} className={`${p.id === you ? 'me' : ''} ${p.isBot ? 'bot' : ''}`}>
               <span className="pname">
                 {p.isHost ? <span className="host-star" title="host">★</span> : null}
                 {p.isBot ? <span className="cpu-badge">CPU</span> : null}
-                <span className={'pname-text ' + (p.gear?.shader || '')}>{p.gear?.badge}{p.name}</span>
+                <span className={'pname-text' + (shader ? ' name-shader ' + shader : '')}>{p.gear?.badge}{p.name}</span>
                 {p.id === you ? <span className="you-tag">you</span> : null}
                 {p.isBot && p.tier ? (
                   isHost && canEditBots && onCycleBotTier ? (

@@ -45,32 +45,51 @@ function verify(token) {
   return profile;
 }
 
-// Keep the original reward IDs stable across save upgrades.
+// Keep existing tier IDs and names stable when adding cosmetics.
 const cosmetics = {
   clears: {
-    1: ['first', 'First breach', 'shader', 'Aurora'],
-    10: ['ten', 'Packet storm', 'effect', 'Sparks'],
-    50: ['fifty', 'Veteran', 'badge', '✦'],
-    10000: ['infinity', 'Infinite loop', 'badge', '∞'],
+    1: { id: 'first', name: 'First breach', slot: 'shader', item: 'Aurora' },
+    10: { id: 'ten', name: 'Packet storm', slot: 'effect', item: 'Sparks' },
+    50: { id: 'fifty', name: 'Veteran', slot: 'badge', item: '✦' },
+    100: { slot: 'shader', item: 'Copper' },
+    10000: { id: 'infinity', name: 'Infinite loop', slot: 'badge', item: '∞' },
   },
   wins: {
-    1: ['win', 'Crowned', 'badge', '♛'],
-    5: ['five', 'High voltage', 'shader', 'Solar'],
-    100: ['diamond', 'Diamond league', 'badge', '◆'],
+    1: { id: 'win', name: 'Crowned', slot: 'badge', item: '♛' },
+    5: { id: 'five', name: 'High voltage', slot: 'shader', item: 'Solar' },
+    100: { id: 'diamond', name: 'Diamond league', slot: 'badge', item: '◆' },
   },
-  streak: { 3: ['triple', 'On fire', 'effect', 'Shockwave'] },
-  sportsmanship: { 7: ['handshake', 'Good sport', 'badge', '☮'] },
-  variety: { 13: ['spectrum', 'Full spectrum', 'shader', 'Prism'] },
-  comeback: { 5: ['phoenix', 'Phoenix', 'badge', '⚡'] },
-  days: { 30: ['orbit', 'In orbit', 'badge', '☾'] },
+  streak: {
+    3: { id: 'triple', name: 'On fire', slot: 'effect', item: 'Shockwave' },
+    7: { slot: 'effect', item: 'Echo' },
+  },
+  perfect: { 1: { slot: 'shader', item: 'Glacier' } },
+  days: { 30: { id: 'orbit', name: 'In orbit', slot: 'badge', item: '☾' } },
+  roomDays: { 5: { slot: 'badge', item: '⌁', label: 'Relay' } },
+  sportsmanship: { 7: { id: 'handshake', name: 'Good sport', slot: 'badge', item: '☮' } },
+  hostDays: { 3: { slot: 'badge', item: '⌘', label: 'Switchboard' } },
+  practice: {
+    1: { slot: 'badge', item: '⌬', label: 'Cadet' },
+    10: { slot: 'shader', item: 'Terminal' },
+  },
+  variety: { 13: { id: 'spectrum', name: 'Full spectrum', slot: 'shader', item: 'Prism' } },
+  hard: { 10: { slot: 'effect', item: 'Glitch' } },
+  quick: { 25: { slot: 'effect', item: 'Scanline' } },
+  dailyStreak: { 7: { slot: 'shader', item: 'Ultraviolet' } },
+  botWins: { 1: { slot: 'badge', item: '⚙︎', label: 'Machine breaker' } },
+  closeWins: { 5: { slot: 'effect', item: 'Starburst' } },
+  comeback: { 5: { id: 'phoenix', name: 'Phoenix', slot: 'badge', item: '⚡' } },
 };
 
 function tiers(stat, title, goals) {
-  return goals.map((goal, index) => {
-    const [id, name, slot, item] = cosmetics[stat]?.[goal] ||
-      [stat + '-' + goal, title + ' ' + (index + 1)];
-    return { id, name, stat, goal, tier: index + 1, slot, item };
-  });
+  return goals.map((goal, index) => ({
+    id: stat + '-' + goal,
+    name: title + ' ' + (index + 1),
+    stat,
+    goal,
+    tier: index + 1,
+    ...cosmetics[stat]?.[goal],
+  }));
 }
 
 const rewards = [

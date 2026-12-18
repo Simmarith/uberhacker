@@ -3007,22 +3007,44 @@ aside {
 .trophies small { display: block; color: var(--accent); }
 .trophies a { color: var(--fg); }
 .trophies input { max-width: 100%; }
+.cosmetic-group h3 { margin: .85rem 0 .35rem; font-size: .9rem; }
+.cosmetic-group ul { list-style: none; margin: 0; padding: 0; }
 .reward {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: .65rem 0;
-  gap: .5rem;
+  gap: .65rem;
+  padding: .45rem 0;
   border-top: 1px solid var(--fg-muted);
 }
-.Aurora, .Solar, .Prism {
-  background: linear-gradient(100deg,#53ffda,#7bbcff,#ff83ed,#53ffda) 0 0 / 200% 100%;
+.reward-preview {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 2.4rem;
+  height: 2.4rem;
+  border: 1px solid var(--fg-muted);
+  border-radius: 5px;
+  background: var(--surface-2);
+  font-size: 1rem;
+  font-weight: bold;
+}
+.reward-info { flex: 1; min-width: 0; }
+.reward .chip, .reward-locked { flex: none; }
+.trophies .reward-locked { color: var(--fg); }
+.reward-effect { width: 1.4rem; height: 1.4rem; border-radius: 50%; }
+.name-shader {
+  background: var(--name-gradient) 0 0 / 200% 100%;
   background-clip: text;
   -webkit-text-fill-color: transparent;
   animation: shimmer-name 3s linear infinite alternate;
 }
-.Solar { background-image: linear-gradient(100deg,#fff785,#ff7953,#ffd894,#fff785); }
-.Prism { background-image: linear-gradient(100deg,#ff92ad,#ffe679,#80ffbb,#78dfff,#cf95ff,#ff92ad); }
+.Aurora { --name-gradient: linear-gradient(100deg, #53ffda, #7bbcff, #ff83ed, #53ffda); }
+.Solar { --name-gradient: linear-gradient(100deg, #fff785, #ff7953, #ffd894, #fff785); }
+.Prism { --name-gradient: linear-gradient(100deg, #ff92ad, #ffe679, #80ffbb, #78dfff, #cf95ff, #ff92ad); }
+.Copper { --name-gradient: linear-gradient(100deg, #ed995e, #ffe1bf, #becece, #ed995e); }
+.Glacier { --name-gradient: linear-gradient(100deg, #c9fcff, #6ee4ff, #8aafff, #c9fcff); }
+.Terminal { --name-gradient: linear-gradient(100deg, #79ee6d, #eaff9e, #44ffac, #79ee6d); }
+.Ultraviolet { --name-gradient: linear-gradient(100deg, #c99aff, #7196ff, #ff9af0, #c99aff); }
 @keyframes shimmer-name { to { background-position: 100% 0; } }
 .unlock, .burst { position: fixed; z-index: 99999; pointer-events: none; }
 .unlock {
@@ -3036,25 +3058,52 @@ aside {
   border-radius: 50%; animation: clear-wave .75s ease-out forwards;
 }
 .Shockwave { border: 3px solid var(--accent); box-shadow: 0 0 12px var(--accent), inset 0 0 10px var(--fg); }
+.reward-effect.Shockwave { border-width: 1px; box-shadow: 0 0 5px var(--accent-glow); }
 .Sparks {
   background: repeating-conic-gradient(var(--warn) 0deg 2deg, transparent 2deg 12deg, var(--accent) 12deg 14deg, transparent 14deg 24deg);
   mask-image: radial-gradient(transparent 42%, black 55%, transparent 69%);
+}
+.Echo {
+  background: radial-gradient(circle, transparent 13%, #cef7ff 15% 19%, transparent 21% 33%,
+    #82c8ff 35% 39%, transparent 41% 52%, #b996ff 54% 57%, transparent 60%);
+}
+.Glitch {
+  border-radius: 0;
+  background:
+    linear-gradient(90deg, #81f6ff, #81f6ff33) 10% 24% / 70% 13% no-repeat,
+    linear-gradient(90deg, #ffc1f322, #ff75d7) 90% 43% / 66% 11% no-repeat,
+    linear-gradient(90deg, #c5b2ff, #c5b2ff22) 4% 60% / 86% 8% no-repeat,
+    linear-gradient(90deg, #81f6ff33, #81f6ff) 80% 76% / 45% 10% no-repeat;
+}
+.burst.Glitch { animation-name: clear-glitch; }
+.Scanline {
+  border-radius: 0;
+  background: linear-gradient(transparent, #8affb144 38%, #caffda 48% 52%, transparent 55%);
+  mask-image: linear-gradient(90deg, transparent, black 22% 78%, transparent);
+}
+.Starburst {
+  background: repeating-conic-gradient(from -2deg, #fff3a3 0deg 4deg, transparent 4deg 45deg);
+  mask-image: radial-gradient(transparent 7%, black 19% 35%, transparent 70%);
 }
 @keyframes clear-wave {
   from { transform: scale(.3); }
   to { opacity: 0; transform: scale(5); }
 }
+@keyframes clear-glitch {
+  from { transform: scale(.3); }
+  20% { transform: translateX(12%) scale(1.3); }
+  40% { transform: translateX(-12%) scale(2); }
+  to { opacity: 0; transform: scale(3.5); }
+}
 @media (prefers-reduced-motion: reduce) {
   .burst { display: none; }
-  .Aurora, .Solar, .Prism { animation: none; }
+  .name-shader { animation: none; }
 }
-.track, .cosmetics { border-top: 1px solid var(--fg-muted); padding: .65rem 0; }
+.track { border-top: 1px solid var(--fg-muted); padding: .65rem 0; }
 .track > div { display: flex; justify-content: space-between; align-items: baseline; gap: .75rem; }
 .track span { font-size: .8em; }
 .track small { white-space: nowrap; }
 .track progress { display: block; width: 100%; height: .45rem; margin: .35rem 0; accent-color: var(--fg); }
-.cosmetics summary { cursor: pointer; font-weight: bold; }
-.cosmetics[open] summary { margin-bottom: .65rem; }
 
 .achievement-groups {
   display: grid;
@@ -3063,6 +3112,12 @@ aside {
   margin: 0 0 .8rem;
 }
 .achievement-groups .chip { flex-direction: column; gap: .1rem; padding: .35rem 0; }
+.achievement-groups .cosmetics-section {
+  grid-column: 1 / -1;
+  flex-direction: row;
+  justify-content: center;
+  gap: .55rem;
+}
 @media (max-width: 360px) {
   .achievement-groups { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
