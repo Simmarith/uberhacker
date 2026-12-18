@@ -65,3 +65,40 @@ test('missing key is generated once and reused across starts', t => {
   assert.equal(generated.length, 32);
   assert.deepEqual(start(), generated);
 });
+
+test('legacy progress unlocks tiers and only cosmetic milestones can be equipped', t => {
+  const secret = randomBytes(32).toString('hex');
+  const old = process.env.SAVE_SECRET;
+  process.env.SAVE_SECRET = secret;
+  const { attach } = require('../src/profile');
+  if (old === undefined) delete process.env.SAVE_SECRET;
+  else process.env.SAVE_SECRET = old;
+
+  const legacy = { version: 1, wins: 9, clears: 9999, streak: 7, earned: ['win'], gear: { badge: '♛' } };
+  const encode = obj => Buffer.from(JSON.stringify(obj)).toString('base64url');
+  const data = encode({ alg: 'HS256', typ: 'JWT' }) + '.' + encode(legacy);
+  const token = data + '.' + require('node:crypto').createHmac('sha256', secret).update(data).digest('base64url');
+  const socket = new (require('node:events').EventEmitter)();
+  socket.handshake = { auth: { token } };
+  let profile, catalog;
+  socket.on('profile', result => {
+    profile = result.profile;
+    catalog ||= result.rewards;
+  });
+  const save = attach(socket, () => null, { allow: () => true });
+  assert.equal(new Set(catalog.map(r => r.id)).size, 54);
+  assert.deepEqual(profile.gear, legacy.gear);
+  assert.ok(profile.earned.includes('five'));
+  assert.ok(!profile.earned.includes('wins-10'));
+  assert.equal(profile.days, 0);
+  save.clear({ streak: 5, solved: 5, wrong: 0 }, true);
+  assert.ok(profile.earned.includes('wins-10'));
+  assert.ok(profile.earned.includes('infinity'));
+  assert.ok(profile.earned.includes('perfect-1'));
+  socket.emit('preferences', { toggle: 'wins-10' });
+  assert.deepEqual(profile.gear, legacy.gear);
+  save.clear({ streak: 1, solved: 1, wrong: 0 }, true);
+  save.clear({ streak: 5, solved: 5, wrong: 1 }, true);
+  assert.equal(profile.days, 1);
+  assert.equal(profile.perfect, 1);
+});

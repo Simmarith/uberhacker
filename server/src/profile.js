@@ -37,14 +37,44 @@ function verify(token) {
   return profile.version === 1 ? profile : null;
 }
 
+// Keep the original reward IDs stable across save upgrades.
+const cosmetics = {
+  clears: {
+    1: ['first', 'First breach', 'shader', 'Aurora'],
+    10: ['ten', 'Packet storm', 'effect', 'Sparks'],
+    50: ['fifty', 'Veteran', 'badge', '✦'],
+    10000: ['infinity', 'Infinite loop', 'badge', '∞'],
+  },
+  wins: {
+    1: ['win', 'Crowned', 'badge', '♛'],
+    5: ['five', 'High voltage', 'shader', 'Solar'],
+    100: ['diamond', 'Diamond league', 'badge', '◆'],
+  },
+  streak: { 3: ['triple', 'On fire', 'effect', 'Shockwave'] },
+  days: { 30: ['orbit', 'In orbit', 'badge', '☾'] },
+};
+
+function tiers(stat, title, goals) {
+  return goals.map((goal, index) => {
+    const [id, name, slot, item] = cosmetics[stat]?.[goal] ||
+      [stat + '-' + goal, title + ' ' + (index + 1)];
+    return { id, name, stat, goal, tier: index + 1, slot, item };
+  });
+}
+
 const rewards = [
-  ['first', 'First breach', 'clears', 1, 'shader', 'Aurora'],
-  ['triple', 'On fire', 'streak', 3, 'effect', 'Shockwave'],
-  ['win', 'Crowned', 'wins', 1, 'badge', '♛'],
-  ['ten', 'Packet storm', 'clears', 10, 'effect', 'Sparks'],
-  ['five', 'High voltage', 'wins', 5, 'shader', 'Solar'],
-  ['fifty', 'Veteran', 'clears', 50, 'badge', '✦'],
-].map(([id, name, stat, goal, slot, item]) => ({ id, name, stat, goal, slot, item }));
+  ...tiers('clears', 'Codebreaker', [1, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000, 25000, 50000, 100000]),
+  ...tiers('wins', 'Champion', [1, 5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000]),
+  ...tiers('streak', 'Unstoppable', [3, 5, 7, 10, 15, 20, 25, 30, 40, 50]),
+  ...tiers('perfect', 'Clean sweep', [1, 5, 10, 25, 50, 100, 250, 500, 1000]),
+  ...tiers('days', 'Regular', [2, 7, 14, 30, 60, 90, 180, 365, 730]),
+];
+
+function updateAchievements(profile) {
+  profile.days ??= 0;
+  profile.perfect ??= 0;
+  profile.earned = rewards.filter(r => profile[r.stat] >= r.goal).map(r => r.id);
+}
 
 function fresh() {
   return { version: 1, clears: 0, wins: 0, streak: 0, earned: [], gear: {},
@@ -61,7 +91,7 @@ function configure(p, patch) {
         Array.isArray(x.conversionTypes) && Number.isFinite(Number(x.target)) && Number.isFinite(Number(x.concurrent)))) {
     p.presets = patch.presets;
   }
-  const reward = rewards.find(r => r.id === patch.toggle && p.earned.includes(r.id));
+  const reward = rewards.find(r => r.slot && r.id === patch.toggle && p.earned.includes(r.id));
   if (reward) {
     const { slot, item } = reward;
     p.gear[slot] = p.gear[slot] === item ? '' : item;
@@ -78,7 +108,8 @@ function attach(socket, room, limiter) {
   }
   let first = true;
   function publish(error = '', imported = false) {
-    socket.emit('profile', { profile, token: sign(profile), rewards, error, imported, invalid: invalid && first });
+    updateAchievements(profile);
+    socket.emit('profile', { profile, token: sign(profile), rewards: first ? rewards : undefined, error, imported, invalid: invalid && first });
   }
   function refresh() {
     const r = room();
@@ -105,11 +136,16 @@ function attach(socket, room, limiter) {
   });
   return {
     get gear() { return profile.gear; },
-    clear(streak, won) {
+    clear({ streak, wrong, solved }, won) {
+      const today = new Date().toISOString().slice(0, 10);
+      if (profile.lastDay !== today) {
+        profile.days++;
+        profile.lastDay = today;
+      }
+      if (won && solved >= 5 && wrong === 0) profile.perfect++;
       profile.clears++;
       if (won) profile.wins++;
       profile.streak = Math.max(profile.streak, streak);
-      profile.earned = rewards.filter(r => profile[r.stat] >= r.goal).map(r => r.id);
       publish();
     }
   };

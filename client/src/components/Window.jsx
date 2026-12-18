@@ -108,6 +108,7 @@ export default function Window({ win, onFocus, mobile = false }) {
   return (
     <div
       ref={rootRef}
+      data-challenge-id={id}
       className={`hackwindow ${mobile ? 'mobile-win' : ''} ${shake ? 'shake' : ''} ${solved ? (solved.youWon ? 'solved solved-you' : 'solved') : ''}`}
       style={mobile ? undefined : { left: xy.x, top: xy.y, zIndex: z }}
       onPointerDown={mobile ? undefined : () => onFocus(id)}

@@ -422,7 +422,7 @@ io.on('connection', (socket) => {
     const r = roomCode && manager.get(roomCode);
     if (!r) return ack && ack({ result: 'closed' });
     const result = r.submitAnswer(socket.id, challengeId, value);
-    if (result === 'correct') save.clear(r.players.get(socket.id).stats.streak, r.winner?.id === socket.id);
+    if (result === 'correct') save.clear(r.players.get(socket.id).stats, r.winner?.id === socket.id);
     if (ack) ack({ result });
     if (result === 'correct') manager.broadcastPublic();
   });

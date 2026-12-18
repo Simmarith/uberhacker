@@ -3108,14 +3108,15 @@ aside {
 }
 .Solar { background-image: linear-gradient(100deg,#fff785,#ff7953,#ffd894,#fff785); }
 @keyframes shimmer-name { to { background-position: 100% 0; } }
-.unlock, .burst { position: fixed; z-index: 99999; pointer-events: none; left: 50%; }
+.unlock, .burst { position: fixed; z-index: 99999; pointer-events: none; }
 .unlock {
+  left: 50%;
   top: 12%; transform: translateX(-50%); padding: .7rem 1rem;
   border: 1px solid var(--accent); background: var(--surface); color: var(--accent);
   box-shadow: 0 0 18px var(--accent-glow);
 }
 .burst {
-  top: 50%; width: 20vmin; height: 20vmin; margin: -10vmin;
+  width: 20vmin; height: 20vmin; margin: -10vmin;
   border-radius: 50%; animation: clear-wave .75s ease-out forwards;
 }
 .Shockwave { border: 3px solid var(--accent); box-shadow: 0 0 12px var(--accent), inset 0 0 10px var(--fg); }
@@ -3131,3 +3132,7 @@ aside {
   .burst { display: none; }
   .Aurora, .Solar { animation: none; }
 }
+.track { border-top: 1px solid var(--fg-muted); }
+.track summary { cursor: pointer; padding: .6rem 0; font-weight: bold; }
+.track summary small { font-weight: normal; }
+.track progress { display: block; width: 100%; height: .45rem; margin-top: .35rem; accent-color: var(--fg); }
