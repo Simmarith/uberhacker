@@ -3029,6 +3029,7 @@ aside {
   font-weight: bold;
 }
 .reward-info { flex: 1; min-width: 0; }
+.effect-preview { margin-inline-start: .4rem; }
 .reward .chip, .reward-locked { flex: none; }
 .trophies .reward-locked { color: var(--fg); }
 .reward-effect {
@@ -3131,7 +3132,7 @@ aside {
   90%, 100% { transform: none; filter: none; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .clear-fx-canvas { display: none; }
+  .clear-fx-canvas, .reward .effect-preview { display: none; }
   .hackwindow.fx-glitch-target,
   .fx-glitch-target { animation: none; }
   .name-shader { animation: none; }

@@ -446,6 +446,7 @@ class Room {
       type: challenge.type,
       answer: challenge._answer,
       winnerId: playerId,
+      clearEffect: player.gear?.effect || null,
       winnerName: player.name,
       winnerIsBot: !!player.isBot,
       solveMs,

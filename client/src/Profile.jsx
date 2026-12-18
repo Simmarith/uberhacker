@@ -50,8 +50,8 @@ export function SaveProvider({ children }) {
       }
     }
     function round(r) {
-      const effect = previous?.gear.effect;
-      if (r.winnerId !== socket.id || !effect) return;
+      const effect = r.clearEffect;
+      if (!effect) return;
       // Measure before the result replaces the challenge and changes its height.
       const el = document.querySelector(`[data-challenge-id="${CSS.escape(r.challengeId)}"]`);
       if (!el) return;
@@ -143,7 +143,10 @@ function cosmeticName(reward) {
 }
 
 function Cosmetics({ rewards, earned, profile }) {
-  return Object.entries(cosmeticSlots).map(([slot, title]) => (
+  const preview = useRef(null);
+  return <>
+    <ClearEffects ref={preview} />
+    {Object.entries(cosmeticSlots).map(([slot, title]) => (
     <section key={slot} className="cosmetic-group">
       <h3>{title}</h3>
       <ul>
@@ -160,6 +163,12 @@ function Cosmetics({ rewards, earned, profile }) {
             </span>
             <div className="reward-info">
               <b>{name}</b>
+              {slot === 'effect' && <button className="chip effect-preview"
+                aria-label={'Preview ' + name}
+                onClick={event => {
+                  const row = event.currentTarget.closest('.reward');
+                  preview.current?.trigger(r.item, row.getBoundingClientRect(), row);
+                }}>Preview</button>}
               <small>{tracks[r.stat][0]} · {unlocked ? goal : profile[r.stat].toLocaleString() + ' / ' + goal}</small>
             </div>
             {unlocked
@@ -171,7 +180,8 @@ function Cosmetics({ rewards, earned, profile }) {
         })}
       </ul>
     </section>
-  ));
+    ))}
+  </>;
 }
 
 const categories = {

@@ -169,11 +169,16 @@ test('social, practice and comeback milestones follow accepted events', { timeou
   host.emit('start', { targetScore: 5, concurrent: 3, types: ['fastType'], difficulty: 'hard' });
   const queue = [];
   host.on('challengeOpen', ch => queue.push(ch));
+  let guestClears = 0;
   for (const player of [guest, guest, guest, guest, host, host, host, host, host]) {
+    if (player === guest && ++guestClears === 4) guest.emit('preferences', { toggle: 'triple' });
+    const observed = once(player === guest ? host : guest, 'roundResult');
     if (!queue.length) await once(host, 'challengeOpen');
     const ch = queue.shift();
     const ack = await player.emitWithAck('answer', { challengeId: ch.id, value: ch.phrase });
     assert.equal(ack.result, 'correct');
+    const [result] = await observed;
+    assert.equal(result.clearEffect, player === guest && guestClears === 4 ? 'Shockwave' : null);
   }
   assert.equal(profile.comeback, 4);
   assert.equal(profile.quick, 5);
