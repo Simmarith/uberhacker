@@ -34,7 +34,15 @@ function verify(token) {
   const expected = Buffer.from(mac(header + '.' + parts[1]));
   if (signature.length !== expected.length || !crypto.timingSafeEqual(signature, expected)) return null;
   const profile = JSON.parse(Buffer.from(parts[1], 'base64url'));
-  return profile.version === 1 ? profile : null;
+  if (profile.version !== 1) return null;
+  // Carry over the retired global chat track, including its daily cutoff.
+  if (profile.loungeDays !== undefined) {
+    profile.multiplayerDays = profile.loungeDays;
+    if (profile.last_loungeDays) profile.last_multiplayerDays = profile.last_loungeDays;
+    delete profile.loungeDays;
+    delete profile.last_loungeDays;
+  }
+  return profile;
 }
 
 // Keep the original reward IDs stable across save upgrades.
@@ -72,7 +80,7 @@ const rewards = [
   ...tiers('perfect', 'Clean sweep', [1, 5, 10, 25, 50, 100, 250, 500, 1000]),
   ...tiers('days', 'Regular', [2, 7, 14, 30, 60, 90, 180, 365, 730]),
 
-  ...tiers('loungeDays', 'Lounge regular', [1, 5, 15, 30, 100, 365]),
+  ...tiers('multiplayerDays', 'Multiplayer regular', [1, 5, 15, 30, 100, 365]),
   ...tiers('roomDays', 'Team chat', [1, 5, 15, 30, 100, 365]),
   ...tiers('sportsmanship', 'Good sport', [1, 3, 7, 30, 100]),
   ...tiers('hostDays', 'Party planner', [1, 3, 10, 30, 100]),
@@ -171,9 +179,9 @@ function attach(socket, room, limiter) {
   });
   return {
     get gear() { return profile.gear; },
-    chat(channel, goodGame = false) {
+    chat(goodGame = false) {
       const today = utcDay();
-      const changed = markDay(profile, channel === 'lounge' ? 'loungeDays' : 'roomDays', today);
+      const changed = markDay(profile, 'roomDays', today);
       const sport = goodGame && markDay(profile, 'sportsmanship', today);
       if (changed || sport) publish();
     },
@@ -200,6 +208,7 @@ function attach(socket, room, limiter) {
       }
       const humans = match?.humanCount() || 1;
       if (humans > 1) {
+        markDay(profile, 'multiplayerDays', today);
         profile.party = Math.max(profile.party, humans);
         if (match.hostId === socket.id) markDay(profile, 'hostDays', today);
       }

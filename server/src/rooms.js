@@ -67,9 +67,6 @@ class Room {
       } else {
         const player = this.players.get(socketId);
         if (!player) return;
-        const clean = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 280);
-        if (!clean) return;
-        text = clean;
         name = player.name;
         senderId = socketId;
       }

@@ -15,7 +15,7 @@ const {
   checkAnswer,
 } = require('./challenges');
 const { BOT_TIERS } = require('./bots');
-const { AutoModerator, extractIp } = require('./moderation');
+const { AutoModerator, containsSevereContent } = require('./moderation');
 
 const PORT = process.env.PORT || 3000;
 
@@ -24,33 +24,10 @@ app.use(compression());
 const server = http.createServer(app);
 const io = new Server(server, { cors: { origin: '*' } });
 
-const mod = new AutoModerator();
-
 let gamesSinceRestart = 0;
 
-// Connected user presence: socketId -> { name, roomCode, lfg, ip }
+// Connected user presence: socketId -> { name, roomCode, lfg }
 const presence = new Map();
-
-// Global #lounge chat history (on the join hub) so online players can meet up.
-const loungeChat = [];
-let loungeSeq = 0;
-
-function pushLoungeMessage(msg, senderIp = null) {
-  const full = { id: ++loungeSeq, ts: Date.now(), ...msg };
-  loungeChat.push(full);
-  if (loungeChat.length > 45) loungeChat.shift();
-  if (senderIp && !msg.system) {
-    mod.trackLoungeMessage(full.id, senderIp);
-  }
-  io.emit('loungeMessage', full);
-  return full;
-}
-
-function removeLoungeMessage(msgId) {
-  const idx = loungeChat.findIndex((m) => m.id === msgId);
-  if (idx !== -1) loungeChat.splice(idx, 1);
-  io.emit('loungeDelete', { id: msgId });
-}
 
 const manager = new RoomManager(io, {
   onGameEnded: () => {
@@ -61,14 +38,12 @@ const manager = new RoomManager(io, {
 
 let statsTimer = null;
 function getServerStats() {
-  let inLounge = 0;
   let inRooms = 0;
   let inGame = 0;
   const lfgPlayers = [];
   for (const [id, info] of presence.entries()) {
     if (!info.roomCode) {
-      inLounge++;
-      if (info.lfg && info.name && !mod.checkMuted(info.ip).muted) {
+      if (info.lfg && info.name) {
         lfgPlayers.push({ id, name: info.name });
       }
     } else {
@@ -80,7 +55,6 @@ function getServerStats() {
   return {
     gamesSinceRestart,
     online: presence.size,
-    inLounge,
     inRooms,
     inGame,
     activeRooms: manager.rooms.size,
@@ -111,10 +85,6 @@ app.use(
     },
   })
 );
-
-function sanitizeName(name) {
-  return mod.moderateHandle(name).name;
-}
 
 function sanitizeCode(code) {
   return String(code || '')
@@ -150,10 +120,8 @@ const CATALOG_PAYLOAD = {
 
 io.on('connection', (socket) => {
   let roomCode = null;
-  const ip = extractIp(socket);
-  const connectedAt = Date.now();
-
-  presence.set(socket.id, { name: null, roomCode: null, lfg: false, ip });
+  const mod = new AutoModerator();
+  presence.set(socket.id, { name: null, roomCode: null, lfg: false });
 
   const limiter = makeRateLimiter({ rate: 25, burst: 50 });
   const save = attach(socket, () => roomCode ? manager.get(roomCode) : null, limiter);
@@ -161,7 +129,6 @@ io.on('connection', (socket) => {
   // Seed initial hub data right away
   socket.emit('catalog', CATALOG_PAYLOAD);
   socket.emit('publicRooms', manager.publicList());
-  socket.emit('loungeHistory', loungeChat);
   socket.emit('serverStats', getServerStats());
   broadcastStats();
 
@@ -188,7 +155,7 @@ io.on('connection', (socket) => {
   };
 
   const joinRoom = ({ code, name, makePublic, addDefaultBots }, ack) => {
-    if (!code) return ack && ack({ ok: false, error: 'Invalid room code.' });
+    if (!code || containsSevereContent(code)) return ack && ack({ ok: false, error: 'Invalid room code.' });
     if (roomCode && roomCode !== code) leaveCurrentRoom();
 
     const existed = !!manager.get(code);
@@ -232,144 +199,54 @@ io.on('connection', (socket) => {
 
   socket.on('setPresence', ({ username, lfg } = {}) => {
     const info = presence.get(socket.id);
-    if (!info) return;
+    if (!info || !limiter.allow()) return;
     if (username !== undefined) {
-      const trimmed = String(username || '').trim();
-      if (!trimmed) {
-        info.name = null;
-      } else {
-        const res = mod.moderateHandle(trimmed);
-        info.name = res.ok ? res.name : null;
-      }
+      const res = mod.moderateHandle(username);
+      info.name = res.ok && typeof username === 'string' && username.trim() ? res.name : null;
     }
     if (typeof lfg === 'boolean') info.lfg = lfg;
     broadcastStats();
   });
 
-  socket.on('loungeChat', ({ username, text } = {}, ack) => {
-    if (!limiter.allow(6)) {
-      return ack && ack({ ok: false, error: 'Slow down.' });
-    }
-    const check = mod.checkLoungeMessage(ip, text, connectedAt);
-    if (!check.ok) {
-      return ack && ack({ ok: false, error: check.error, mutedForSec: check.mutedForSec });
-    }
-    const info = presence.get(socket.id);
-    const handleRes = mod.moderateHandle(username || (info && info.name));
-    const name = handleRes.name;
-    if (info) info.name = name;
-
-    pushLoungeMessage(
-      {
-        senderId: socket.id,
-        name,
-        text: check.text,
-      },
-      ip
-    );
-    save.chat('lounge');
-    if (ack) ack({ ok: true });
-  });
-
-  // Community report for #lounge messages: quorum of distinct IPs auto-removes
-  // the message for everyone and mutes the offender.
-  socket.on('loungeReport', ({ id } = {}, ack) => {
-    if (!limiter.allow(4)) return ack && ack({ ok: false, error: 'Slow down.' });
-    const msgId = parseInt(id, 10);
-    if (!Number.isInteger(msgId)) return ack && ack({ ok: false, error: 'Invalid message.' });
-    const res = mod.reportLoungeMessage(msgId, ip);
-    if (res.ok && res.removed) {
-      removeLoungeMessage(msgId);
-    }
-    if (ack) ack(res);
-  });
-
   socket.on('join', ({ room, username }, ack) => {
-    joinRoom({ code: sanitizeCode(room), name: sanitizeName(username) }, ack);
+    joinRoom({ code: sanitizeCode(room), name: mod.moderateHandle(username).name }, ack);
   });
 
   socket.on('quickPlay', ({ username } = {}, ack) => {
-    const name = sanitizeName(username);
+    const name = mod.moderateHandle(username).name;
     const existing = manager.findBestPublicLobby();
     if (existing) {
       return joinRoom({ code: existing.code, name }, ack);
     }
     const code = manager.generateCode();
     joinRoom({ code, name, makePublic: true }, ack);
-    // Only auto-announce to #lounge if this IP passes invite rate/mute checks
-    if (mod.checkInviteBroadcast(ip).ok) {
-      pushLoungeMessage(
-        {
-          system: false,
-          isInvite: true,
-          senderId: socket.id,
-          name,
-          invite: {
-            code,
-            hostName: name,
-            difficulty: 'normal',
-            text: 'opened a public match — jump in!',
-          },
-        },
-        ip
-      );
-    }
   });
 
   socket.on('soloPlay', ({ username } = {}, ack) => {
-    const name = sanitizeName(username);
+    const name = mod.moderateHandle(username).name;
     const code = manager.generateCode();
     joinRoom({ code, name, makePublic: false, addDefaultBots: true }, ack);
-  });
-
-  socket.on('broadcastInvite', (ack) => {
-    const r = roomCode && manager.get(roomCode);
-    if (!r || socket.id !== r.hostId) {
-      return ack && ack({ ok: false, error: 'Only host can invite.' });
-    }
-    const check = mod.checkInviteBroadcast(ip);
-    if (!check.ok) {
-      return ack && ack({ ok: false, error: check.error });
-    }
-    if (!r.public) {
-      r.public = true;
-      r.broadcastState();
-      manager.broadcastPublic();
-    }
-    const host = r.players.get(r.hostId);
-    pushLoungeMessage(
-      {
-        isInvite: true,
-        senderId: socket.id,
-        name: host ? host.name : 'host',
-        invite: {
-          code: r.code,
-          hostName: host ? host.name : 'host',
-          difficulty: r.config.difficulty,
-          humans: r.humanCount(),
-          bots: r.botCount(),
-          text: `is looking for players (${r.config.difficulty}, first to ${r.config.targetScore})`,
-        },
-      },
-      ip
-    );
-    if (ack) ack({ ok: true });
   });
 
   socket.on('leave', () => {
     leaveCurrentRoom();
   });
 
-  socket.on('chat', ({ text } = {}) => {
-    if (!limiter.allow(5)) return;
+  socket.on('chat', (payload, ack) => {
+    const reply = (result) => {
+      if (typeof ack === 'function') ack(result);
+    };
+    if (!limiter.allow(5)) return reply({ ok: false, error: 'Slow down and try again.' });
     const r = roomCode && manager.get(roomCode);
-    if (!r) return;
-    const check = mod.checkRoomMessage(text);
-    if (!check.ok) return;
+    if (!r || !r.players.has(socket.id)) return reply({ ok: false, error: 'Join a room to chat.' });
+    const check = mod.checkRoomMessage(payload?.text, roomCode);
+    if (!check.ok) return reply(check);
+
     r.addChat({ socketId: socket.id, text: check.text });
     const goodGame = r.state === 'over' && r.lastMatchStats.standings.some(p => p.id === socket.id)
       && /\b(?:gg|ggwp|good game)\b/i.test(check.text);
-    save.chat('room', goodGame);
+    save.chat(goodGame);
+    reply({ ok: true });
   });
 
   socket.on('updateConfig', (config) => {

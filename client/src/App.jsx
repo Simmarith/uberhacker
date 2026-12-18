@@ -77,7 +77,6 @@ export default function App() {
   const [windows, setWindows] = useState([]);
   const [messages, setMessages] = useState([]);
   const [publicRooms, setPublicRooms] = useState([]);
-  const [loungeMessages, setLoungeMessages] = useState([]);
   const [serverStats, setServerStats] = useState({ gamesSinceRestart: 0, online: 1 });
   const [breachFeed, setBreachFeed] = useState([]);
   const [pulseKey, setPulseKey] = useState(0);
@@ -229,11 +228,6 @@ export default function App() {
     const onChatMessage = (m) =>
       setMessages((ms) => (ms.some((x) => x.id === m.id) ? ms : [...ms, m]));
     const onPublicRooms = (list) => setPublicRooms(Array.isArray(list) ? list : []);
-    const onLoungeHistory = (log) => setLoungeMessages(Array.isArray(log) ? log : []);
-    const onLoungeMessage = (m) =>
-      setLoungeMessages((ms) => (ms.some((x) => x.id === m.id) ? ms : [...ms.slice(-44), m]));
-    const onLoungeDelete = ({ id } = {}) =>
-      setLoungeMessages((ms) => ms.filter((x) => x.id !== id));
     const onServerStats = (stats) => {
       if (stats && typeof stats === 'object') setServerStats(stats);
     };
@@ -246,9 +240,6 @@ export default function App() {
     socket.on('chatHistory', onChatHistory);
     socket.on('chatMessage', onChatMessage);
     socket.on('publicRooms', onPublicRooms);
-    socket.on('loungeHistory', onLoungeHistory);
-    socket.on('loungeMessage', onLoungeMessage);
-    socket.on('loungeDelete', onLoungeDelete);
     socket.on('serverStats', onServerStats);
 
     return () => {
@@ -260,16 +251,11 @@ export default function App() {
       socket.off('chatHistory', onChatHistory);
       socket.off('chatMessage', onChatMessage);
       socket.off('publicRooms', onPublicRooms);
-      socket.off('loungeHistory', onLoungeHistory);
-      socket.off('loungeMessage', onLoungeMessage);
-      socket.off('loungeDelete', onLoungeDelete);
       socket.off('serverStats', onServerStats);
     };
   }, [applyCatalog]);
 
-  const sendChat = useCallback((text) => {
-    socket.emit('chat', { text });
-  }, []);
+  const sendChat = useCallback((text) => socket.timeout(5000).emitWithAck('chat', { text }), []);
 
   const handleJoinAck = useCallback(
     (res) => {
@@ -326,7 +312,6 @@ export default function App() {
         onQuickPlay={quickPlay}
         onSoloPlay={soloPlay}
         publicRooms={publicRooms}
-        loungeMessages={loungeMessages}
         serverStats={serverStats}
         initialRoom={initialRoom}
         muted={muted}
@@ -373,7 +358,6 @@ export default function App() {
       messages={messages}
       onChat={sendChat}
       onLeave={leaveRoom}
-      serverStats={serverStats}
       muted={muted}
       onToggleMute={toggleMute}
       theme={theme}

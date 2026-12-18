@@ -139,7 +139,7 @@ export function Achievements({ home }) {
 
 const categories = {
   Career: ['wins', 'clears', 'streak', 'perfect', 'days'],
-  Social: ['loungeDays', 'roomDays', 'sportsmanship', 'hostDays', 'party'],
+  Social: ['multiplayerDays', 'roomDays', 'sportsmanship', 'hostDays', 'party'],
   Mastery: ['practice', 'variety', 'hard', 'quick', 'dailyStreak'],
   Rivals: ['versus', 'botWins', 'closeWins', 'marathons', 'comeback'],
 };
@@ -150,7 +150,7 @@ const tracks = {
   streak: ['Best streak', 'Clear consecutive challenges in one match before anyone else scores.'],
   perfect: ['Flawless wins', 'Win with at least five clears and no wrong answers.'],
   days: ['Active days', 'Clear a challenge on distinct UTC dates. Days can be nonconsecutive.'],
-  loungeDays: ['Lounge regular', 'Chat in #lounge on different UTC days.'],
+  multiplayerDays: ['Multiplayer regular', 'Clear a challenge with another human in the room on different UTC days.'],
   roomDays: ['Team chat', 'Chat in a game room on different UTC days.'],
   sportsmanship: ['Good sport', 'Say “GG” or “good game” after your match. Once per UTC day.'],
   hostDays: ['Party planner', 'Clear a challenge as host with another human present. Once per UTC day.'],

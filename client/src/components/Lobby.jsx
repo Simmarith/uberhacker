@@ -73,7 +73,6 @@ export default function Lobby({
   messages,
   onChat,
   onLeave,
-  serverStats = {},
   muted,
   onToggleMute,
   theme,
@@ -98,7 +97,6 @@ export default function Lobby({
   const [presetName, setPresetName] = useState('');
   const savedPresets = useSave()?.profile.presets || [];
   const [copyToast, setCopyToast] = useState('');
-  const [inviteToast, setInviteToast] = useState('');
   const syncReadyRef = useRef(false);
 
   // When a non-host receives updated room.config from the host, keep local state synced!
@@ -199,17 +197,6 @@ export default function Lobby({
     }
   };
 
-  const pingLounge = () => {
-    socket.emit('broadcastInvite', (res) => {
-      if (res && res.ok) {
-        setInviteToast('Invite sent to #lounge!');
-      } else {
-        setInviteToast((res && res.error) || 'Could not ping lounge');
-      }
-      setTimeout(() => setInviteToast(''), 2600);
-    });
-  };
-
   const savePreset = () => {
     const name = presetName.trim().slice(0, 32);
     if (!name) return;
@@ -278,16 +265,6 @@ export default function Lobby({
           <button type="button" className="chip on" onClick={copyInviteLink} title="Copy direct join URL">
             {copyToast || '🔗 copy invite'}
           </button>
-          {isHost ? (
-            <button
-              type="button"
-              className="chip on"
-              onClick={pingLounge}
-              title="Post a clickable invite card into the global #lounge"
-            >
-              {inviteToast || `📣 invite #lounge (${serverStats.inLounge || 0})`}
-            </button>
-          ) : null}
         </div>
 
         <div className="topbar-right">

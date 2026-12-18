@@ -1,20 +1,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { spawn } = require('node:child_process');
 const { once } = require('node:events');
 const { io } = require('../../client/node_modules/socket.io-client');
 const { randomBytes } = require('node:crypto');
-
-async function startServer(t) {
-  const server = spawn(process.execPath, [require.resolve('../src/server')], {
-    env: { ...process.env, PORT: '0', SAVE_SECRET: randomBytes(32).toString('hex') },
-    stdio: ['ignore', 'pipe', 'inherit'],
-  });
-  t.after(() => server.kill());
-  const [line] = await once(server.stdout, 'data');
-  const port = String(line).trim().split(':').pop();
-  return 'http://localhost:' + port;
-}
+const { startServer } = require('./helpers');
 
 test('signed saves follow game results and survive reconnects', { timeout: 8000 }, async t => {
   const client = io(await startServer(t), { auth: { legacy: { theme: 'ice' } }, reconnection: false });
@@ -78,7 +67,10 @@ test('legacy progress unlocks tiers and only cosmetic milestones can be equipped
   if (old === undefined) delete process.env.SAVE_SECRET;
   else process.env.SAVE_SECRET = old;
 
-  const legacy = { version: 1, wins: 9, clears: 9999, streak: 7, earned: ['win'], gear: { badge: '♛' } };
+  const legacy = {
+    version: 1, wins: 9, clears: 9999, streak: 7, earned: ['win'], gear: { badge: '♛' },
+    loungeDays: 5, last_loungeDays: '2025-01-01',
+  };
   const encode = obj => Buffer.from(JSON.stringify(obj)).toString('base64url');
   const data = encode({ alg: 'HS256', typ: 'JWT' }) + '.' + encode(legacy);
   const token = data + '.' + require('node:crypto').createHmac('sha256', secret).update(data).digest('base64url');
@@ -95,6 +87,10 @@ test('legacy progress unlocks tiers and only cosmetic milestones can be equipped
   assert.ok(profile.earned.includes('five'));
   assert.ok(!profile.earned.includes('wins-10'));
   assert.equal(profile.days, 0);
+  assert.equal(profile.multiplayerDays, 5);
+  assert.equal(profile.last_multiplayerDays, '2025-01-01');
+  assert.ok(profile.earned.includes('multiplayerDays-5'));
+  assert.equal(profile.loungeDays, undefined);
   save.clear({ streak: 5, solved: 5, wrong: 0 }, true);
   assert.ok(profile.earned.includes('wins-10'));
   assert.ok(profile.earned.includes('infinity'));
@@ -170,9 +166,8 @@ test('social, practice and comeback milestones follow accepted events', { timeou
   host.emit('chat', { text: 'Good game!' });
   host.emit('chat', { text: 'gg' });
   host.emit('leave');
-  const ack = await host.emitWithAck('loungeChat', { username: 'Host', text: 'Anyone up for a match?' });
-  assert.equal(ack.ok, true);
-  assert.equal(profile.loungeDays, 1);
+  await sync();
+  assert.equal(profile.multiplayerDays, 1);
   assert.equal(profile.sportsmanship, 1);
   assert.equal(profile.roomDays, 1);
   assert.ok(profile.earned.includes('comeback-3'));

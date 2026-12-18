@@ -2,6 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 
 export default function Chat({ messages, onSend, you, mode, mobile = false, onClose }) {
   const [text, setText] = useState('');
+  const [notice, setNotice] = useState('');
+  const [sending, setSending] = useState(false);
   const [open, setOpen] = useState(true);
   const [unread, setUnread] = useState(0);
   const [xy, setXy] = useState(null);
@@ -36,12 +38,21 @@ export default function Chat({ messages, onSend, you, mode, mobile = false, onCl
     lastSeen.current = messages.length;
   }, [messages, open, isGame, mobile]);
 
-  const submit = (e) => {
+  const submit = async (e) => {
     e.preventDefault();
     const t = text.trim();
-    if (!t) return;
-    onSend(t);
-    setText('');
+    if (!t || sending) return;
+    setSending(true);
+    setNotice('');
+    try {
+      const result = await onSend(t);
+      if (result.ok) setText(current => current === text ? '' : current);
+      else setNotice(result.error);
+    } catch {
+      setNotice('Could not confirm delivery. Check your connection.');
+    } finally {
+      setSending(false);
+    }
   };
 
   const onPointerDown = (e) => {
@@ -74,7 +85,7 @@ export default function Chat({ messages, onSend, you, mode, mobile = false, onCl
   const log = (
     <div className="chat-log" ref={logRef}>
       {messages.length === 0 ? (
-        <div className="chat-empty">// encrypted channel open</div>
+        <div className="chat-empty">// room chat open</div>
       ) : (
         messages.map((m) =>
           m.system ? (
@@ -97,19 +108,23 @@ export default function Chat({ messages, onSend, you, mode, mobile = false, onCl
   );
 
   const form = (
-    <form className="chat-form" onSubmit={submit}>
-      <span className="caret">&gt;</span>
-      <input
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-        placeholder="say something…"
-        maxLength={280}
-        enterKeyHint="send"
-      />
-      <button type="submit" className="submit-inline" aria-label="Send message">
-        ↵
-      </button>
-    </form>
+    <>
+      {notice && <div className="mod-notice" role="status">{notice}</div>}
+      <form className="chat-form" onSubmit={submit}>
+        <span className="caret">&gt;</span>
+        <input
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          placeholder="no links or personal info"
+          aria-label="Room message"
+          maxLength={240}
+          enterKeyHint="send"
+        />
+        <button type="submit" className="submit-inline" aria-label="Send message" disabled={sending}>
+          ↵
+        </button>
+      </form>
+    </>
   );
 
   if (!isGame) {
