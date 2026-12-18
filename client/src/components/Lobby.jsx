@@ -11,17 +11,17 @@ const PRESET_DEFAULTS = {
   easy: {
     words: 1, cidrs: '8, 16, 24', maxNum: 15, bits: 4, xorMax: 15,
     knockPorts: 1, knockOffset: 60, reparent: { commits: 5, prefix: 6 },
-    choices: 3, hashPrefix: 5, cipherShiftMax: 9, matrixSize: 4, matrixSeq: 2,
+    choices: 3, hashPrefix: 5, cipherShiftMax: 9, matrixSize: 3, matrixSeq: 2,
   },
   normal: {
     words: 2, cidrs: '8, 16, 24', maxNum: 255, bits: 8, xorMax: 255,
     knockPorts: 2, knockOffset: 220, reparent: { commits: 8, prefix: 8 },
-    choices: 4, hashPrefix: 7, cipherShiftMax: 18, matrixSize: 5, matrixSeq: 3,
+    choices: 4, hashPrefix: 7, cipherShiftMax: 18, matrixSize: 4, matrixSeq: 3,
   },
   hard: {
     words: 4, cidrs: '12, 18, 20, 26, 28, 30', maxNum: 4095, bits: 12, xorMax: 4095,
     knockPorts: 4, knockOffset: 800, reparent: { commits: 14, prefix: 10 },
-    choices: 5, hashPrefix: 10, cipherShiftMax: 25, matrixSize: 6, matrixSeq: 4,
+    choices: 5, hashPrefix: 10, cipherShiftMax: 25, matrixSize: 5, matrixSeq: 4,
   },
 };
 
