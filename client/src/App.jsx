@@ -4,6 +4,7 @@ import { socket } from './socket';
 import Join from './components/Join.jsx';
 import Lobby from './components/Lobby.jsx';
 import Desktop from './components/Desktop.jsx';
+import Tutorial from './components/Tutorial.jsx';
 import {
   isMuted,
   setMuted as setSoundMuted,
@@ -74,6 +75,7 @@ export default function App() {
   const [meta, setMeta] = useState({});
   const [presets, setPresets] = useState([]);
   const [room, setRoom] = useState(null);
+  const [tutorialStep, setTutorialStep] = useState(null);
   const [windows, setWindows] = useState([]);
   const [messages, setMessages] = useState([]);
   const [publicRooms, setPublicRooms] = useState([]);
@@ -157,6 +159,7 @@ export default function App() {
       const prev = prevStateRef.current;
       prevStateRef.current = state.state;
       setRoom(state);
+      if (!state.tutorial) setTutorialStep(null);
       if (state.state === 'playing' && prev !== 'playing') {
         playGameStart();
         setBreachFeed([]);
@@ -234,6 +237,7 @@ export default function App() {
 
     socket.on('catalog', onCatalog);
     socket.on('roomState', onRoomState);
+    socket.on('tutorialStep', setTutorialStep);
     socket.on('challengeOpen', onChallengeOpen);
     socket.on('roundResult', onRoundResult);
     socket.on('gameOver', onGameOver);
@@ -245,6 +249,7 @@ export default function App() {
     return () => {
       socket.off('catalog', onCatalog);
       socket.off('roomState', onRoomState);
+      socket.off('tutorialStep', setTutorialStep);
       socket.off('challengeOpen', onChallengeOpen);
       socket.off('roundResult', onRoundResult);
       socket.off('gameOver', onGameOver);
@@ -299,6 +304,7 @@ export default function App() {
     socket.emit('leave');
     setJoined(false);
     setRoom(null);
+    setTutorialStep(null);
     setWindows([]);
     setMessages([]);
     setBreachFeed([]);
@@ -323,6 +329,10 @@ export default function App() {
   }
 
   const isHost = room.hostId === you;
+
+  if (room.tutorial) {
+    return <Tutorial step={tutorialStep} meta={meta} isHost={isHost} onLeave={leaveRoom} />;
+  }
 
   if (room.state === 'playing') {
     return (

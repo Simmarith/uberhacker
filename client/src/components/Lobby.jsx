@@ -171,9 +171,9 @@ export default function Lobby({
     });
   };
 
-  const start = () => {
+  const start = (event = 'start') => {
     const chosen = [...selected];
-    socket.emit('start', {
+    socket.emit(event, {
       targetScore: target,
       concurrent,
       difficulty,
@@ -301,7 +301,7 @@ export default function Lobby({
               </h2>
             </div>
             {isHost ? (
-              <button type="button" className="big rematch-btn" onClick={start}>
+              <button type="button" className="big rematch-btn" onClick={() => start()}>
                 &gt; rematch now
               </button>
             ) : null}
@@ -380,9 +380,14 @@ export default function Lobby({
               ▶ Practice Arena
             </button>
             {isHost ? (
-              <button type="button" className="start-inline-btn" onClick={start}>
-                &gt; {isOver ? 'play again' : 'launch match'}
-              </button>
+              <>
+                <button className="chip" onClick={() => start('startTutorial')} type="button">
+                  Launch tutorial
+                </button>
+                <button type="button" className="start-inline-btn" onClick={() => start()}>
+                  &gt; {isOver ? 'play again' : 'launch match'}
+                </button>
+              </>
             ) : (
               <span className="guest-wait">waiting for host (★)…</span>
             )}
@@ -724,7 +729,7 @@ export default function Lobby({
               ) : null}
 
               {isHost ? (
-                <button className="big launch-btn" onClick={start} type="button">
+                <button className="big launch-btn" onClick={() => start()} type="button">
                   &gt; {isOver ? 'play again' : 'launch breach'} ({selected.size || types.length} games · first to{' '}
                   {target})
                 </button>

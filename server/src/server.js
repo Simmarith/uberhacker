@@ -190,7 +190,9 @@ io.on('connection', (socket) => {
     socket.emit('chatHistory', r.chat);
     r.addChat({ system: true, text: `${name} joined` });
 
-    if (r.state === 'playing') {
+    if (r.tutorial) {
+      r.joinTutorial(socket.id);
+    } else if (r.state === 'playing') {
       for (const c of r.openChallenges()) {
         socket.emit('challengeOpen', { ...c, startedAt: c.openedAt || Date.now() });
       }
@@ -286,6 +288,27 @@ io.on('connection', (socket) => {
     const r = roomCode && manager.get(roomCode);
     if (r && socket.id === r.hostId) {
       r.start(config || {});
+      manager.broadcastPublic();
+      broadcastStats();
+    }
+  });
+
+  socket.on('startTutorial', (config) => {
+    const r = roomCode && manager.get(roomCode);
+    if (r && socket.id === r.hostId && r.state !== 'playing') {
+      r.startTutorial(config || {});
+      manager.broadcastPublic();
+      broadcastStats();
+    }
+  });
+
+  socket.on('tutorialAnswer', ({ challengeId, value, skip } = {}, ack) => {
+    if (!limiter.allow()) return ack && ack({ result: 'throttled' });
+    const r = roomCode && manager.get(roomCode);
+    if (!r?.tutorial) return ack && ack({ result: 'closed' });
+    const result = r.advanceTutorial(socket.id, challengeId, { value, skip: skip === true });
+    if (ack) ack({ result });
+    if (!r.tutorial) {
       manager.broadcastPublic();
       broadcastStats();
     }

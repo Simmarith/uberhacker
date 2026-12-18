@@ -3121,3 +3121,69 @@ aside {
 @media (max-width: 360px) {
   .achievement-groups { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+.tutorial {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  padding: 1rem;
+}
+
+.tutorial-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.tutorial-grid {
+  width: min(100%, 76rem);
+  margin: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2.8fr) minmax(0, 1fr);
+  grid-template-areas:
+    ". heading ."
+    "goal challenge guidance"
+    ". actions .";
+  align-items: center;
+  gap: 1rem;
+  padding-block: 1.5rem;
+}
+
+.tutorial-heading { grid-area: heading; text-align: center; }
+.tutorial-challenge { grid-area: challenge; }
+.tutorial-goal { grid-area: goal; }
+.tutorial-guidance { grid-area: guidance; }
+.tutorial-actions { grid-area: actions; text-align: center; min-height: 4rem; }
+
+.tutorial-goal,
+.tutorial-guidance,
+.tutorial-challenge {
+  padding: 1rem;
+  border: 1px solid var(--fg-dim);
+  border-radius: 0.5rem;
+  overflow-wrap: anywhere;
+}
+
+.tutorial-goal h2,
+.tutorial-guidance h2 {
+  font-size: 1rem;
+  margin: 0;
+}
+
+.tutorial-challenge form input {
+  min-width: 0;
+}
+
+.tutorial-wait {
+  margin: auto;
+  text-align: center;
+}
+
+@media (max-width: 850px) {
+  .tutorial-grid {
+    max-width: 40rem;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "heading" "challenge" "guidance" "actions" "goal";
+  }
+}

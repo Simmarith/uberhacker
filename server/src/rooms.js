@@ -10,6 +10,7 @@ const { BOT_TIERS, pickBotName, estimateBotSolveMs, randomQuip } = require('./bo
 
 const REFILL_DELAY_MS = 1400;
 const MAX_BOTS = 5;
+const TUTORIAL_SKIP_MS = 5000;
 
 function makeStats() {
   return {
@@ -30,6 +31,7 @@ class Room {
     // id -> { id, name, score, isBot, tier, stats }
     this.players = new Map();
     this.hostId = null;
+    this.tutorial = null;
     this.state = 'lobby'; // lobby | playing | over
     this.public = false;
     this.config = {
@@ -125,6 +127,80 @@ class Room {
         }
       }
     }
+    if (this.tutorial) {
+      this.tutorial.progress.delete(socketId);
+      this.finishTutorialIfReady();
+    }
+  }
+
+  startTutorial(config) {
+    if (this.state === 'playing' || this.isEmpty()) return;
+    this.applyConfig(config);
+    const steps = [...new Set(this.config.types)].flatMap((type) =>
+      type === 'convert'
+        ? [...new Set(this.config.conversionTypes)].map((direction) => ({ type, direction }))
+        : [{ type }]
+    );
+    this.tutorial = { steps, progress: new Map() };
+    this.state = 'playing';
+    this.winner = null;
+    this.lastMatchStats = null;
+    for (const player of this.players.values()) {
+      if (!player.isBot) this.tutorial.progress.set(player.id, { index: 0 });
+    }
+    this.broadcastState();
+    for (const playerId of this.tutorial.progress.keys()) this.sendTutorialStep(playerId);
+  }
+
+  joinTutorial(playerId) {
+    this.tutorial.progress.set(playerId, { index: 0 });
+    this.sendTutorialStep(playerId);
+  }
+
+  sendTutorialStep(playerId) {
+    const { steps, progress } = this.tutorial;
+    const entry = progress.get(playerId);
+    const step = steps[entry.index];
+    if (step) {
+      const { type, direction } = step;
+      entry.challenge = makeChallenge(
+        type,
+        this.config.gameDifficulties[type] || this.config.difficulty,
+        direction ? [direction] : this.config.conversionTypes,
+        this.config.difficultySettings[type]
+      );
+      entry.openedAt = Date.now();
+    } else {
+      entry.challenge = null;
+    }
+    this.io.to(playerId).emit('tutorialStep', {
+      index: entry.index,
+      total: steps.length,
+      challenge: entry.challenge ? Room.safe(entry.challenge) : null,
+      skipAfterMs: TUTORIAL_SKIP_MS,
+    });
+  }
+
+  advanceTutorial(playerId, challengeId, { value, skip }) {
+    const entry = this.tutorial?.progress.get(playerId);
+    if (!entry?.challenge || entry.challenge.id !== challengeId) return 'closed';
+    if (skip) {
+      if (Date.now() - entry.openedAt < TUTORIAL_SKIP_MS) return 'tooEarly';
+    } else if (!checkAnswer(entry.challenge, value)) {
+      return 'wrong';
+    }
+    entry.index++;
+    this.sendTutorialStep(playerId);
+    this.finishTutorialIfReady();
+    return 'correct';
+  }
+
+  finishTutorialIfReady() {
+    const { steps, progress } = this.tutorial;
+    if ([...progress.values()].every((entry) => entry.index === steps.length)) {
+      this.stop();
+      if (!this.isEmpty()) this.addChat({ system: true, text: 'Tutorial complete' });
+    }
   }
 
   addBot(tier = 'normal') {
@@ -186,6 +262,7 @@ class Room {
     return {
       code: this.code,
       state: this.state,
+      tutorial: !!this.tutorial,
       public: this.public,
       hostId: this.hostId,
       config: this.config,
@@ -254,7 +331,7 @@ class Room {
   }
 
   start(config = {}) {
-    if (this.humanCount() === 0) return;
+    if (this.humanCount() === 0 || this.tutorial) return;
     this.applyConfig(config);
     this.clearTimers();
     this.active.clear();
@@ -460,6 +537,7 @@ class Room {
     this.clearTimers();
     this.active.clear();
     this.state = 'lobby';
+    this.tutorial = null;
     this.winner = null;
     this.broadcastState();
   }

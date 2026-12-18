@@ -1,17 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { socket } from '../socket';
 import { typeLabel } from './Scoreboard.jsx';
-import FastType from './FastType.jsx';
-import CipherCrack from './CipherCrack.jsx';
-import HexMatrix from './HexMatrix.jsx';
-import PortKnock from './PortKnock.jsx';
-import GitReparent from './GitReparent.jsx';
-import PhishHunter from './PhishHunter.jsx';
-import { AccessControl, HashHunt, PacketSniffer } from './ChoiceGames.jsx';
+import ChallengeInput from './ChallengeInput.jsx';
 import { playWin, playWrong } from '../sound';
 import { useIsCoarsePointer } from '../useIsMobile';
-
-const NUMERIC_INPUT_TYPES = new Set(['xor', 'hexToDec', 'binToDec']);
 
 export default function Practice({
   types,
@@ -26,9 +18,7 @@ export default function Practice({
   const [challenge, setChallenge] = useState(null);
   const [result, setResult] = useState(null); // { status: 'correct' | 'wrong', ms }
   const [streak, setStreak] = useState(0);
-  const [value, setValue] = useState('');
   const [shake, setShake] = useState(false);
-  const inputRef = useRef(null);
   const openedAtRef = useRef(Date.now());
 
   useEffect(() => {
@@ -43,7 +33,6 @@ export default function Practice({
         setChallenge(res.challenge);
         openedAtRef.current = Date.now();
         setResult(null);
-        setValue('');
       }
     });
   };
@@ -51,10 +40,6 @@ export default function Practice({
   useEffect(() => {
     if (type) requestDemo(type, difficulty);
   }, [type, difficulty]);
-
-  useEffect(() => {
-    if (!isTouch && challenge && !result) inputRef.current?.focus();
-  }, [challenge, result, isTouch]);
 
   const submit = (val, onWrong) => {
     if (result?.status === 'correct' || !String(val).trim()) return;
@@ -76,12 +61,6 @@ export default function Practice({
     });
   };
 
-  const onFormSubmit = (e) => {
-    e.preventDefault();
-    submit(value, () => setValue(''));
-  };
-
-  const special = challenge && challenge.type;
   const info = meta[type];
 
   return (
@@ -142,44 +121,7 @@ export default function Practice({
         ) : (
           <>
             <p className="prompt">{challenge.prompt}</p>
-            {special === 'fastType' ? (
-              <FastType key={challenge.id} challenge={challenge} onAnswer={submit} autoFocus={!isTouch} />
-            ) : special === 'cipherCrack' ? (
-              <CipherCrack key={challenge.id} challenge={challenge} onAnswer={submit} />
-            ) : special === 'hexMatrix' ? (
-              <HexMatrix key={challenge.id} challenge={challenge} onAnswer={submit} />
-            ) : special === 'portKnock' ? (
-              <PortKnock key={challenge.id} challenge={challenge} onAnswer={submit} />
-            ) : special === 'gitReparent' ? (
-              <GitReparent key={challenge.id} challenge={challenge} onAnswer={submit} />
-            ) : special === 'phishHunter' ? (
-              <PhishHunter key={challenge.id} challenge={challenge} onAnswer={submit} />
-            ) : special === 'packetSniffer' ? (
-              <PacketSniffer key={challenge.id} challenge={challenge} onAnswer={submit} />
-            ) : special === 'accessControl' ? (
-              <AccessControl key={challenge.id} challenge={challenge} onAnswer={submit} />
-            ) : special === 'hashHunt' ? (
-              <HashHunt key={challenge.id} challenge={challenge} onAnswer={submit} />
-            ) : (
-              <form onSubmit={onFormSubmit}>
-                <span className="caret">&gt;</span>
-                <input
-                  ref={inputRef}
-                  value={value}
-                  onChange={(e) => setValue(e.target.value)}
-                  placeholder="answer"
-                  inputMode={NUMERIC_INPUT_TYPES.has(special) ? 'numeric' : 'text'}
-                  enterKeyHint="send"
-                  autoComplete="off"
-                  autoCorrect="off"
-                  autoCapitalize="off"
-                  spellCheck={false}
-                />
-                <button type="submit" className="submit-inline" aria-label="Submit answer">
-                  ↵
-                </button>
-              </form>
-            )}
+            <ChallengeInput key={challenge.id} challenge={challenge} submit={submit} autoFocus={!isTouch} />
             <p className="hintline">// {challenge.hint}</p>
             <div className="practice-actions">
               <button className="chip" type="button" onClick={() => requestDemo(type, difficulty)}>
