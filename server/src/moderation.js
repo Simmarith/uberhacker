@@ -45,7 +45,7 @@ const SCAM_PHRASE_RE =
 
 // Supplement the English preset with the game's existing abuse rules, including
 // phrases and variants outside the preset. Apply these to whole words.
-const SEVERE_PATTERNS = [
+const SLUR_PATTERNS = [
   /\bn[i1l]+g+[e3a4]+r+s?\b/i,
   /\bn[i1l]+g+a+s?\b/i,
   /\bf[a4]+g+[o0]+t+s?\b/i,
@@ -55,6 +55,9 @@ const SEVERE_PATTERNS = [
   /\bw[e3]+t+b[a4]+c+k+s?\b/i,
   /\btr[a4]+n+n+(?:y|ies)\b/i,
   /\br[e3]+t[a4]+r+d+(?:ed|s)?\b/i,
+];
+
+const OTHER_ABUSE_PATTERNS = [
   /\bc[u]+n+t+s?\b/i,
   /\bwh[o0]+r+[e3]+s?\b/i,
   /\bk+y+s+\b/i,
@@ -71,10 +74,11 @@ const RESERVED_HANDLE_RE = /^(?:\[?(?:system|admin|mod|moderator|staff|server|ro
 // Check exact words too. The preset's patterns cover variants but do not
 // always match their own source word, especially when split across tokens.
 const allowedPhrases = new Set(english.whitelistedTerms);
-const blockedWords = new Set(String(process.env.CHAT_BLOCKLIST || '')
+const operatorWords = new Set(String(process.env.CHAT_BLOCKLIST || '')
   .split(',')
   .map(word => canonicalize(fold(word)).replace(/[^a-z]/g, ''))
   .filter(word => word.length >= 2));
+const blockedWords = new Set();
 for (const { id } of english.blacklistedTerms) {
   const { phraseMetadata } = englishDataset.getPayloadWithPhraseMetadata({ termId: id });
   blockedWords.add(phraseMetadata.originalWord.replace(/\s/g, ''));
@@ -91,30 +95,69 @@ function fold(raw) {
     .replace(/[^\x00-\x7f]/gu, ch => CONFUSABLES[ch] || ch);
 }
 
-function canonicalize(text) {
-  return text.replace(/[013456789@$!|]/g, ch => LEET[ch]).replace(/(.)\1{2,}/gu, '$1$1');
+function mapLeet(text) {
+  return text.replace(/[013456789@$!|]/g, ch => LEET[ch]);
 }
 
-function containsSevereContent(raw) {
+function canonicalize(text) {
+  return mapLeet(text).replace(/(.)\1{2,}/gu, '$1$1');
+}
+
+// Ranges use UTF-16 offsets in the folded string. A match from the general
+// profanity preset alone is censored without adding a strike.
+function languageMatches(raw) {
   const folded = fold(raw);
-  if (languageFilter.hasMatch(folded)) return true;
-  // Check both readings of punctuation (e.g. "!" as punctuation or a letter).
-  for (const form of new Set([folded, canonicalize(folded)])) {
-    const words = form.match(/[a-z]+/g) || [];
+  const ranges = languageFilter.getAllMatches(folded).map(m => [m.startIndex, m.endIndex + 1]);
+  let severe = false;
+  // Leet substitutions preserve offsets. Collapse repeated letters only
+  // after the matching tokens have been located.
+  const leet = mapLeet(folded);
+  for (const form of new Set([folded, leet])) {
+    const tokens = [...form.matchAll(/[a-z]+/g)];
+    const words = tokens.map(m => m[0].replace(/(.)\1{2,}/g, '$1$1'));
     const plain = words.join(' ');
-    if (SEVERE_PATTERNS.some(re => re.test(plain))) return true;
-    // Join only whole tokens. Never search for fragments within benign words.
+    const phraseRules = OTHER_ABUSE_PATTERNS.filter(re => re.test(plain));
     for (let i = 0; i < words.length; i++) {
       let joined = '';
       for (let j = i; j < words.length && joined.length < 24; j++) {
         joined += words[j];
-        if (blockedWords.has(joined) || (j > i && SEVERE_PATTERNS.some(re => re.test(joined)))) {
-          if (!allowedPhrases.has(words.slice(i, j + 1).join(' '))) return true;
+        const slur = operatorWords.has(joined) || SLUR_PATTERNS.some(re => re.test(joined));
+        const otherAbuse = OTHER_ABUSE_PATTERNS.some(re => re.test(joined));
+        if (!slur && !otherAbuse) {
+          if (!blockedWords.has(joined) && !phraseRules.length) continue;
+          const phrase = words.slice(i, j + 1).join(' ');
+          const blockedPhrase = phraseRules.some(re => re.exec(phrase)?.[0] === phrase);
+          if (!blockedPhrase && (!blockedWords.has(joined) || allowedPhrases.has(phrase))) continue;
         }
+        severe ||= slur;
+        ranges.push([tokens[i].index, tokens[j].index + tokens[j][0].length]);
       }
     }
   }
-  return false;
+  return { ranges, severe };
+}
+
+function containsSevereContent(raw) {
+  return languageMatches(raw).ranges.length > 0;
+}
+
+function censor(text, ranges) {
+  // Accents, ligatures and emoji can change length during normalization.
+  // Map matches back to the original characters to preserve the rest verbatim.
+  const mask = new Uint8Array(fold(text).length);
+  for (const [start, end] of ranges) mask.fill(1, start, end);
+  let offset = 0;
+  let result = '';
+  let hiding = false;
+  for (const ch of text) {
+    const next = offset + fold(ch).length;
+    const hidden = next === offset ? hiding : mask.subarray(offset, next).includes(1);
+    if (!hidden) result += ch;
+    else if (!hiding) result += '***';
+    hiding = hidden;
+    offset = next;
+  }
+  return result;
 }
 
 // The USPS list includes terms like "port" and "points" that are common
@@ -174,7 +217,6 @@ function contentError(raw) {
   if (containsAddress(text) || CONTACT_EMAIL.test(text) || PHONE.test(text)) {
     return 'Keep addresses and contact details out of chat.';
   }
-  if (containsSevereContent(raw)) return 'Message blocked by the language filter.';
   const links = text.replace(/\s*(?:\[\.\]|。|\.)\s*/g, '.');
   if (URL_PROTO_RE.test(links) || DOMAIN_RE.test(links) || OBFUSCATED_LINK_RE.test(links)
     || INVITE_PLATFORM_RE.test(links)) {
@@ -189,7 +231,7 @@ function contentError(raw) {
 class AutoModerator {
   constructor() {
     this.recent = [];
-    this.violations = [];
+    this.abuseTimes = [];
     this.mutedUntil = 0;
   }
 
@@ -198,7 +240,7 @@ class AutoModerator {
     const name = cleaned.slice(0, 20);
     if (!name) return { ok: true, name: 'anon', changed: false };
     if ((name.match(COMBINING_RE) || []).length > 3 || RESERVED_HANDLE_RE.test(fold(name)) || contentError(name)
-      || (cleaned !== name && contentError(cleaned))) {
+      || containsSevereContent(name) || (cleaned !== name && (contentError(cleaned) || containsSevereContent(cleaned)))) {
       const fallback = 'player_' + Math.floor(100 + Math.random() * 900);
       return { ok: false, name: fallback, changed: true, error: 'Handle not allowed — assigned a temporary handle.' };
     }
@@ -219,33 +261,46 @@ class AutoModerator {
     this.recent = this.recent.filter(m => now - m.time < LONG_WINDOW_MS);
     const burst = this.recent.filter(m => now - m.time < SHORT_WINDOW_MS);
     if (burst.length >= SHORT_WINDOW_MAX || this.recent.length >= LONG_WINDOW_MAX) {
-      return this.violation('Too many messages. Please slow down.', now);
+      return { ok: false, error: 'Too many messages. Please slow down.' };
     }
     if ((text.match(COMBINING_RE) || []).length > 8 || /([^01])\1{8,}/u.test(text)) {
-      return this.violation('Avoid excessive repeated characters.', now);
+      return { ok: false, error: 'Avoid excessive repeated characters.' };
     }
     // Also check short fragments sent by the same player within this room.
     const fragments = burst.filter(m => m.room === room && m.text.length <= 40).map(m => m.text);
-    const error = contentError(text) || (fragments.length && contentError([...fragments, text].join(' ')));
-    if (error) return this.violation(error, now);
+    const prefix = fragments.length ? fragments.join(' ') + ' ' : '';
+    const error = contentError(text) || (prefix && contentError(prefix + text));
+    if (error) return { ok: false, error };
 
-    const norm = fold(text).replace(/[^\p{L}\d]/gu, '');
-    if (norm.length >= 4 && this.recent.some(m => m.room === room && m.norm === norm && now - m.time < DUP_WINDOW_MS)) {
-      return this.violation('Please avoid repeating messages.', now);
+    const matches = languageMatches(text);
+    if (prefix) {
+      const boundary = fold(prefix).length;
+      const combined = languageMatches(prefix + text);
+      for (const [start, end] of combined.ranges) {
+        if (start < boundary && end > boundary) {
+          matches.ranges.push([0, end - boundary]);
+          matches.severe ||= combined.severe;
+        }
+      }
     }
-    this.recent.push({ room, time: now, norm, text });
-    return { ok: true, text };
-  }
+    if (matches.severe) {
+      this.abuseTimes = this.abuseTimes.filter(time => now - time < LONG_WINDOW_MS);
+      this.abuseTimes.push(now);
+      if (this.abuseTimes.length > 3) {
+        this.mutedUntil = now + 30_000;
+        this.abuseTimes = [];
+        return { ok: false, error: 'Chat muted for 30s after repeated abusive language.' };
+      }
+    }
 
-  violation(error, now) {
-    this.violations = this.violations.filter(time => now - time < LONG_WINDOW_MS);
-    this.violations.push(now);
-    if (this.violations.length >= 3) {
-      this.mutedUntil = now + 30_000;
-      this.violations = [];
-      return { ok: false, error: 'Chat muted for 30s after repeated violations.' };
+    const censored = matches.ranges.length > 0;
+    const visible = censored ? censor(text, matches.ranges) : text;
+    const norm = fold(visible).replace(/[^\p{L}\d]/gu, '');
+    if (!censored && norm.length >= 4 && this.recent.some(m => m.room === room && m.norm === norm && now - m.time < DUP_WINDOW_MS)) {
+      return { ok: false, error: 'Please avoid repeating messages.' };
     }
-    return { ok: false, error };
+    this.recent.push({ room, time: now, norm, text: visible });
+    return censored ? { ok: true, text: visible, censored: true } : { ok: true, text };
   }
 }
 

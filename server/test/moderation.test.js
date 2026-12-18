@@ -14,9 +14,10 @@ test('checks the English preset terms, including separated letters', () => {
     englishDataset.getPayloadWithPhraseMetadata({ termId: id }).phraseMetadata.originalWord
   ));
   for (const word of terms) {
-    assert.equal(containsSevereContent(word), true);
-    assert.equal(containsSevereContent([...word].join('.')), true);
-    assert.equal(containsSevereContent([...word].join(' ')), true);
+    for (const variant of [word, [...word].join('.'), [...word].join(' ')]) {
+      const result = new AutoModerator().checkRoomMessage('👋 café ' + variant + ' please!');
+      assert.equal(result.text, '👋 café *** please!');
+    }
   }
 });
 
@@ -26,7 +27,10 @@ test('language checks handle case, punctuation, lookalikes and split words', () 
     'no bad_word here', 'blocked phrase', 'a blocked phrase here',
   ]) {
     const mod = new AutoModerator();
-    assert.equal(mod.checkRoomMessage(text).ok, false, text);
+    const result = mod.checkRoomMessage(text);
+    assert.equal(result.ok, true, text);
+    assert.equal(result.censored, true, text);
+    assert.match(result.text, /\*{3}/);
     assert.equal(mod.moderateHandle(text).changed, true, text);
   }
   assert.equal(containsSevereContent('BADWORD'), true);
@@ -84,18 +88,45 @@ test('short fragments are checked together only for the same sender and room', (
   assert.equal(mod.checkRoomMessage('Main St', 'B', 20).ok, true);
   assert.equal(mod.checkRoomMessage('Main St', 'A', 11_000).ok, true);
   assert.equal(mod.checkRoomMessage('bad', 'A', 12_000).ok, true);
-  assert.equal(mod.checkRoomMessage('word', 'A', 13_000).ok, false);
+  assert.deepEqual(mod.checkRoomMessage('word', 'A', 13_000), { ok: true, censored: true, text: '***' });
 });
 
-test('spam limits, duplicate detection and mutes expire independently per connection', () => {
+test('preserves surrounding text and mutes only after three censored attempts in a minute', () => {
+  const mod = new AutoModerator();
+  assert.equal(mod.checkRoomMessage('👋 café b4dw0rd, team!', 'A', 0).text, '👋 café ***, team!');
+  assert.equal(mod.checkRoomMessage('badword and badword', 'A', 100).text, '*** and ***');
+  assert.equal(mod.checkRoomMessage('badword', 'A', 200).text, '***');
+  assert.match(mod.checkRoomMessage('badword', 'A', 300).error, /muted/);
+  assert.match(mod.checkRoomMessage('hello', 'B', 500).error, /muted/);
+  assert.equal(new AutoModerator().checkRoomMessage('hello', 'A', 500).ok, true);
+  assert.equal(mod.checkRoomMessage('hello', 'A', 30_300).ok, true);
+
+  const spaced = new AutoModerator();
+  for (let i = 0; i < 5; i++) assert.equal(spaced.checkRoomMessage('badword', 'A', i * 21_000).text, '***');
+});
+
+test('general profanity alone is masked without triggering a mute', () => {
+  const mod = new AutoModerator();
+  for (let i = 0; i < 5; i++) {
+    assert.equal(mod.checkRoomMessage('shit!', 'A', i * 3000).text, '***!');
+  }
+});
+
+test('privacy checks still take priority and never add language strikes', () => {
+  const mod = new AutoModerator();
+  for (let i = 0; i < 5; i++) {
+    assert.match(mod.checkRoomMessage('badword 123 Main St', 'A', i).error, /addresses/);
+  }
+  assert.equal(mod.checkRoomMessage('hi team', 'A', 6).ok, true);
+});
+
+test('spam limits and duplicate detection do not trigger a language mute', () => {
   const mod = new AutoModerator();
   assert.equal(mod.checkRoomMessage('Ready!', 'A', 0).ok, true);
   assert.match(mod.checkRoomMessage('READY', 'A', 100).error, /repeating/);
   assert.match(mod.checkRoomMessage('ready...', 'A', 200).error, /repeating/);
-  assert.match(mod.checkRoomMessage('ready?', 'A', 300).error, /muted/);
-  assert.match(mod.checkRoomMessage('hello', 'B', 500).error, /muted/);
-  assert.equal(new AutoModerator().checkRoomMessage('hello', 'A', 500).ok, true);
-  assert.equal(mod.checkRoomMessage('hello', 'A', 31_000).ok, true);
+  assert.match(mod.checkRoomMessage('ready?', 'A', 300).error, /repeating/);
+  assert.equal(mod.checkRoomMessage('hello', 'A', 500).ok, true);
   assert.equal(mod.checkRoomMessage('ready', 'A', 46_000).ok, true);
 
   const burst = new AutoModerator();
@@ -144,7 +175,10 @@ test('only accepted room messages reach players, history and achievements', { ti
   const blocked = await send('123 Example St');
   assert.equal(blocked.ok, false);
   assert.doesNotMatch(JSON.stringify(blocked), /Example/);
-  assert.equal((await send('b.a.d.w.o.r.d')).ok, false);
+  const filtered = once(guest, 'chatMessage');
+  assert.deepEqual(await send('hey b.a.d.w.o.r.d!'), { ok: true, censored: true });
+  const [masked] = await filtered;
+  assert.equal(masked.text, 'hey ***!');
   assert.equal(profile.roomDays, 0);
 
   const delivered = once(guest, 'chatMessage');
@@ -153,7 +187,7 @@ test('only accepted room messages reach players, history and achievements', { ti
   assert.match(msg.name, /^player_\d+$/);
   assert.equal(msg.text, 'Hello team');
   assert.equal(profile.roomDays, 1);
-  assert.deepEqual(messages.filter(m => !m.system), [msg]);
+  assert.deepEqual(messages.filter(m => !m.system), [masked, msg]);
 
   host.emit('start', { targetScore: 1, concurrent: 1, types: ['fastType'] });
   await once(host, 'challengeOpen');
@@ -162,7 +196,7 @@ test('only accepted room messages reach players, history and achievements', { ti
   const history = once(spectator, 'chatHistory');
   await spectator.emitWithAck('join', { room, username: 'Late' });
   const [log] = await history;
-  assert.deepEqual(log.filter(m => !m.system).map(m => m.text), ['Hello team', 'Good luck!']);
+  assert.deepEqual(log.filter(m => !m.system).map(m => m.text), ['hey ***!', 'Hello team', 'Good luck!']);
   assert.doesNotMatch(JSON.stringify(log), /Example|0123|b\.a\.d/);
   assert.deepEqual(elsewhere.filter(m => !m.system), []);
   assert.deepEqual(globalEvents, []);

@@ -46,8 +46,12 @@ export default function Chat({ messages, onSend, you, mode, mobile = false, onCl
     setNotice('');
     try {
       const result = await onSend(t);
-      if (result.ok) setText(current => current === text ? '' : current);
-      else setNotice(result.error);
+      if (result.ok) {
+        setText(current => current === text ? '' : current);
+        if (result.censored) setNotice('Sent with filtered words masked.');
+      } else {
+        setNotice(result.error);
+      }
     } catch {
       setNotice('Could not confirm delivery. Check your connection.');
     } finally {
@@ -114,7 +118,10 @@ export default function Chat({ messages, onSend, you, mode, mobile = false, onCl
         <span className="caret">&gt;</span>
         <input
           value={text}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => {
+            setText(e.target.value);
+            setNotice('');
+          }}
           placeholder="no links or personal info"
           aria-label="Room message"
           maxLength={240}

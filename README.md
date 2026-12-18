@@ -63,7 +63,7 @@ Chat stays within the current room, including during a match. The server checks 
 
 Moderation runs locally with [Obscenity](https://github.com/jo3-l/obscenity) and the USPS suffix data in [street-types](https://github.com/tjmehta/street-types). It checks for English slurs and profanity, abusive phrases, common postal addresses, email addresses, phone numbers, links, scams, and spam. Set `CHAT_BLOCKLIST` to a comma-separated list of additional English words or phrases before starting the server. No chat text goes to a moderation service.
 
-Messages are limited to 240 characters, four per 10 seconds and 12 per minute per connection. Three violations in a minute trigger a 30-second chat mute. Filters can misread ordinary conversation and miss disguised text or unfamiliar address formats. Keep personal details out of chat.
+Messages are limited to 240 characters, four per 10 seconds and 12 per minute per connection. The server masks offensive words before sending a message. Censored messages do not earn achievements. The fourth message matching the slur rules or operator-blocked terms within a rolling minute triggers a 30-second chat mute. Ordinary profanity, duplicate attempts and privacy rejections do not add strikes. Filters can misread ordinary conversation and miss disguised text or unfamiliar address formats. Keep personal details out of chat.
 
 ## Achievements and portable saves
 

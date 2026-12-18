@@ -243,6 +243,7 @@ io.on('connection', (socket) => {
     if (!check.ok) return reply(check);
 
     r.addChat({ socketId: socket.id, text: check.text });
+    if (check.censored) return reply({ ok: true, censored: true });
     const goodGame = r.state === 'over' && r.lastMatchStats.standings.some(p => p.id === socket.id)
       && /\b(?:gg|ggwp|good game)\b/i.test(check.text);
     save.chat(goodGame);
