@@ -1,3 +1,4 @@
+import { useSave, change } from './Profile';
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { socket } from './socket';
 import Join from './components/Join.jsx';
@@ -12,7 +13,7 @@ import {
   playGameStart,
   playVictory,
 } from './sound';
-import { THEMES, applyTheme, getInitialTheme } from './theme';
+import { THEMES, applyTheme } from './theme';
 
 const CLOSE_AFTER_MS = 1300;
 
@@ -82,7 +83,14 @@ export default function App() {
   const [pulseKey, setPulseKey] = useState(0);
   const [initialRoom] = useState(() => readRoomFromUrl());
   const [muted, setMutedState] = useState(() => isMuted());
-  const [theme, setThemeState] = useState(() => applyTheme(getInitialTheme()));
+  const [theme, setThemeState] = useState(() => applyTheme('matrix'));
+
+  const profile = useSave()?.profile;
+  useEffect(() => {
+    if (!profile) return;
+    setMutedState(setSoundMuted(profile.muted));
+    setThemeState(applyTheme(profile.theme));
+  }, [profile?.theme, profile?.muted]);
 
   const zRef = useRef(10);
   const feedSeqRef = useRef(0);
@@ -90,17 +98,18 @@ export default function App() {
   const arrangeSeqRef = useRef(0);
 
   const toggleMute = useCallback(() => {
-    setMutedState((m) => setSoundMuted(!m));
+    change({ muted: setSoundMuted(!isMuted()) });
   }, []);
 
   const selectTheme = useCallback((id) => {
-    setThemeState(applyTheme(id));
+    change({ theme: id });
   }, []);
 
   const cycleTheme = useCallback(() => {
     setThemeState((curr) => {
       const idx = THEMES.findIndex((t) => t.id === curr);
       const next = THEMES[(idx + 1) % THEMES.length].id;
+      change({ theme: next });
       return applyTheme(next);
     });
   }, []);

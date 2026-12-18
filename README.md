@@ -60,3 +60,13 @@ npm run dev:client   # vite dev server on :5173
 ## License
 
 MIT
+
+### Achievements and portable saves
+
+Open the trophy button on the home screen or in a lobby to see progress, equip rewards, or export a JWT file. Import on the home screen to replace the current profile. Match clears (including solo games), wins, and best consecutive clears count toward rewards. Practice does not count.
+
+The browser stores the server-signed JWT under `uberhacker.save`. It includes achievements, equipment, stats, handle, theme, sound preference, and saved lobby presets. The first connection migrates older local settings. The file is readable and transferable. Anyone with a copy can restore that snapshot on a server using the same key. Older saves remain valid and progress from multiple tabs or devices does not merge.
+
+Set `SAVE_SECRET` to a persistent high-entropy value shared by all replicas, or let the server generate a random 32-byte key in `server/data/save.key` on first startup. Docker declares `/app/server/data` as a volume. Mount a named volume there for persistence across container removal and recreation. Back up the key privately. Losing or changing it invalidates existing saves. A failed automatic restore keeps the rejected token in `uberhacker.save.rejected`.
+
+After installing both client and server dependencies, run `node --test server/test/profile.test.js` from the repository root.

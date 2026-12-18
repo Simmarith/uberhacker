@@ -5,3 +5,5 @@ client/dist
 .github
 .DS_Store
 README.md
+
+server/data/

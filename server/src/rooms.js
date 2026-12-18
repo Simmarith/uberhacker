@@ -175,6 +175,7 @@ class Room {
         id: p.id,
         name: p.name,
         score: p.score,
+        gear: p.gear,
         isHost: p.id === this.hostId,
         isBot: !!p.isBot,
         tier: p.tier || null,

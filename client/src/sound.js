@@ -1,16 +1,8 @@
 // Procedural Web Audio synth for crisp retro cyberdeck sound effects.
 // Zero external assets, zero latency, gracefully no-ops when muted or unsupported.
 
-const STORAGE_KEY = 'uberhacker.muted';
-
 let ctx = null;
-let muted = (() => {
-  try {
-    return localStorage.getItem(STORAGE_KEY) === '1';
-  } catch {
-    return false;
-  }
-})();
+let muted = false;
 
 function getCtx() {
   if (muted) return null;
@@ -50,11 +42,6 @@ export function isMuted() {
 
 export function setMuted(next) {
   muted = !!next;
-  try {
-    localStorage.setItem(STORAGE_KEY, muted ? '1' : '0');
-  } catch {
-    // ignore storage errors
-  }
   return muted;
 }
 

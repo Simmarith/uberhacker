@@ -1,3 +1,4 @@
+import { Achievements, useSave, change } from '../Profile';
 import React, { useEffect, useRef, useState } from 'react';
 import { socket } from '../socket';
 import { THEMES } from '../theme';
@@ -24,13 +25,15 @@ export default function Join({
   onSelectTheme,
 }) {
   const isTouch = useIsCoarsePointer();
-  const [name, setName] = useState(() => {
-    try {
-      return localStorage.getItem('uberhacker.handle') || '';
-    } catch {
-      return '';
-    }
-  });
+  const save = useSave();
+  const [name, updateName] = useState('');
+  useEffect(() => {
+    if (save) updateName(save.profile.handle);
+  }, [save?.imports]);
+  function setName(handle) {
+    updateName(handle);
+    change({ handle });
+  }
   const [room, setRoom] = useState(initialRoom);
   const [lfg, setLfg] = useState(false);
   const [loungeText, setLoungeText] = useState('');
@@ -45,11 +48,6 @@ export default function Join({
   }, [initialRoom]);
 
   useEffect(() => {
-    try {
-      if (name.trim()) localStorage.setItem('uberhacker.handle', name.trim());
-    } catch {
-      // ignore
-    }
     const t = setTimeout(() => {
       socket.emit('setPresence', { username: name.trim(), lfg });
     }, 250);
@@ -155,6 +153,7 @@ export default function Join({
         </div>
 
         <div className="hub-utils">
+          <Achievements home/>
           <div className="theme-swatches" title="CRT phosphor theme">
             {THEMES.map((t) => (
               <button

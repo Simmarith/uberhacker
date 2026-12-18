@@ -26,6 +26,8 @@ COPY server/ ./server/
 COPY --from=server-deps /app/server/node_modules ./server/node_modules
 COPY --from=client /app/client/dist ./client/dist
 
+RUN mkdir -p /app/server/data && chown node:node /app/server/data
+VOLUME ["/app/server/data"]
 USER node
 EXPOSE 3000
 CMD ["node", "server/src/server.js"]

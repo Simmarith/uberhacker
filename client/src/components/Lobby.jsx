@@ -1,3 +1,4 @@
+import { Achievements, useSave, change } from '../Profile';
 import React, { useEffect, useRef, useState } from 'react';
 import { socket } from '../socket';
 import Scoreboard, { typeLabel } from './Scoreboard.jsx';
@@ -95,13 +96,7 @@ export default function Lobby({
   );
 
   const [presetName, setPresetName] = useState('');
-  const [savedPresets, setSavedPresets] = useState(() => {
-    try {
-      return JSON.parse(localStorage.getItem('uberhacker.lobby-presets') || '[]');
-    } catch {
-      return [];
-    }
-  });
+  const savedPresets = useSave()?.profile.presets || [];
   const [copyToast, setCopyToast] = useState('');
   const [inviteToast, setInviteToast] = useState('');
   const syncReadyRef = useRef(false);
@@ -143,12 +138,7 @@ export default function Lobby({
   }, [isHost, target, concurrent, difficulty, difficultySettings, gameDifficulties, selected, selectedConversions, types]);
 
   const persistPresets = (next) => {
-    setSavedPresets(next);
-    try {
-      localStorage.setItem('uberhacker.lobby-presets', JSON.stringify(next));
-    } catch {
-      // ignore
-    }
+    change({ presets: next });
   };
 
   const toggleGame = (t) => {
@@ -301,6 +291,7 @@ export default function Lobby({
         </div>
 
         <div className="topbar-right">
+          <Achievements />
           <div className="theme-swatches">
             {THEMES.map((t) => (
               <button

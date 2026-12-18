@@ -53,7 +53,7 @@ export default function Scoreboard({
               <span className="pname">
                 {p.isHost ? <span className="host-star" title="host">★</span> : null}
                 {p.isBot ? <span className="cpu-badge">CPU</span> : null}
-                <span className="pname-text">{p.name}</span>
+                <span className={'pname-text ' + (p.gear?.shader || '')}>{p.gear?.badge}{p.name}</span>
                 {p.id === you ? <span className="you-tag">you</span> : null}
                 {p.isBot && p.tier ? (
                   isHost && canEditBots && onCycleBotTier ? (

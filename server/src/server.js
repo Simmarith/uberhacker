@@ -1,3 +1,4 @@
+const { attach } = require('./profile');
 const path = require('path');
 const express = require('express');
 const compression = require('compression');
@@ -155,6 +156,7 @@ io.on('connection', (socket) => {
   presence.set(socket.id, { name: null, roomCode: null, lfg: false, ip });
 
   const limiter = makeRateLimiter({ rate: 25, burst: 50 });
+  const save = attach(socket, () => roomCode ? manager.get(roomCode) : null, limiter);
 
   // Seed initial hub data right away
   socket.emit('catalog', CATALOG_PAYLOAD);
@@ -196,6 +198,7 @@ io.on('connection', (socket) => {
     }
 
     r.addPlayer(socket.id, name);
+    r.players.get(socket.id).gear = save.gear;
     if (!existed && makePublic) r.public = true;
     if (!existed && addDefaultBots) {
       r.addBot('easy');
@@ -419,6 +422,7 @@ io.on('connection', (socket) => {
     const r = roomCode && manager.get(roomCode);
     if (!r) return ack && ack({ result: 'closed' });
     const result = r.submitAnswer(socket.id, challengeId, value);
+    if (result === 'correct') save.clear(r.players.get(socket.id).stats.streak, r.winner?.id === socket.id);
     if (ack) ack({ result });
     if (result === 'correct') manager.broadcastPublic();
   });
@@ -461,5 +465,5 @@ app.get(/.*/, (req, res) => {
 });
 
 server.listen(PORT, () => {
-  console.log(`uberhacker server on http://localhost:${PORT}`);
+  console.log(`uberhacker server on http://localhost:${server.address().port}`);
 });
