@@ -5,7 +5,7 @@ const { once } = require('node:events');
 const { io } = require('../../client/node_modules/socket.io-client');
 const { randomBytes } = require('node:crypto');
 
-test('signed saves follow game results and survive reconnects', { timeout: 8000 }, async t => {
+async function startServer(t) {
   const server = spawn(process.execPath, [require.resolve('../src/server')], {
     env: { ...process.env, PORT: '0', SAVE_SECRET: randomBytes(32).toString('hex') },
     stdio: ['ignore', 'pipe', 'inherit'],
@@ -13,7 +13,11 @@ test('signed saves follow game results and survive reconnects', { timeout: 8000 
   t.after(() => server.kill());
   const [line] = await once(server.stdout, 'data');
   const port = String(line).trim().split(':').pop();
-  const client = io('http://localhost:' + port, { auth: { legacy: { theme: 'ice' } }, reconnection: false });
+  return 'http://localhost:' + port;
+}
+
+test('signed saves follow game results and survive reconnects', { timeout: 8000 }, async t => {
+  const client = io(await startServer(t), { auth: { legacy: { theme: 'ice' } }, reconnection: false });
   t.after(() => client.close());
   const next = async event => (await once(client, event))[0];
   const initial = await next('profile');
@@ -86,7 +90,7 @@ test('legacy progress unlocks tiers and only cosmetic milestones can be equipped
     catalog ||= result.rewards;
   });
   const save = attach(socket, () => null, { allow: () => true });
-  assert.equal(new Set(catalog.map(r => r.id)).size, 54);
+  assert.equal(new Set(catalog.map(r => r.id)).size, 141);
   assert.deepEqual(profile.gear, legacy.gear);
   assert.ok(profile.earned.includes('five'));
   assert.ok(!profile.earned.includes('wins-10'));
@@ -101,4 +105,76 @@ test('legacy progress unlocks tiers and only cosmetic milestones can be equipped
   save.clear({ streak: 5, solved: 5, wrong: 1 }, true);
   assert.equal(profile.days, 1);
   assert.equal(profile.perfect, 1);
+
+  const match = {
+    humanCount: () => 1,
+    lastMatchStats: { standings: [{ id: 'cpu', isBot: true, tier: 'hard', score: 20 }] },
+  };
+  for (const gameType of require('../src/challenges').ALL_TYPES) {
+    save.clear({ streak: 1, solved: 25, wrong: 1, deficit: 5 }, true,
+      { gameType, difficulty: 'normal', openedAt: Date.now() - 6000 }, match);
+  }
+  assert.equal(profile.botWins, 13);
+  assert.equal(profile.marathons, 13);
+  assert.equal(profile.versus, 0);
+  assert.equal(profile.quick, 0);
+  assert.ok(profile.earned.includes('spectrum'));
+  assert.ok(profile.earned.includes('phoenix'));
+  socket.emit('preferences', { toggle: 'spectrum' });
+  assert.equal(profile.gear.shader, 'Prism');
+});
+
+test('social, practice and comeback milestones follow accepted events', { timeout: 12000 }, async t => {
+  const url = await startServer(t);
+  const host = io(url, { reconnection: false });
+  const guest = io(url, { reconnection: false });
+  t.after(() => { host.close(); guest.close(); });
+  let profile;
+  host.on('profile', data => { profile = data.profile; });
+  await host.emitWithAck('join', { room: 'RACE', username: 'Host' });
+  await guest.emitWithAck('join', { room: 'RACE', username: 'Guest' });
+  const sync = () => host.emitWithAck('demo', { type: 'fastType' });
+  host.emit('chat', { text: '  ' });
+  const { challenge } = await sync();
+  assert.equal(profile.roomDays, 0);
+  const practice = value => host.emitWithAck('demoAnswer', { value });
+  assert.equal((await practice('no')).result, 'wrong');
+  assert.equal((await practice(challenge.phrase)).result, 'correct');
+  assert.equal((await practice(challenge.phrase)).result, 'closed');
+  assert.equal(profile.practice, 1);
+  assert.equal(profile.clears, 0);
+
+  host.emit('chat', { text: 'GG' });
+  host.emit('chat', { text: 'Hello' });
+  await sync();
+  assert.equal(profile.roomDays, 1);
+  assert.equal(profile.sportsmanship, 0);
+  host.emit('start', { targetScore: 5, concurrent: 3, types: ['fastType'], difficulty: 'hard' });
+  const queue = [];
+  host.on('challengeOpen', ch => queue.push(ch));
+  for (const player of [guest, guest, guest, guest, host, host, host, host, host]) {
+    if (!queue.length) await once(host, 'challengeOpen');
+    const ch = queue.shift();
+    const ack = await player.emitWithAck('answer', { challengeId: ch.id, value: ch.phrase });
+    assert.equal(ack.result, 'correct');
+  }
+  assert.equal(profile.comeback, 4);
+  assert.equal(profile.quick, 5);
+  assert.equal(profile.hard, 5);
+  assert.equal(profile.variety, 1);
+  assert.equal(profile.versus, 1);
+  assert.equal(profile.hostDays, 1);
+  assert.equal(profile.party, 2);
+  assert.equal(profile.closeWins, 1);
+  assert.equal(profile.botWins, 0);
+  host.emit('chat', { text: 'Good game!' });
+  host.emit('chat', { text: 'gg' });
+  host.emit('leave');
+  const ack = await host.emitWithAck('loungeChat', { username: 'Host', text: 'Anyone up for a match?' });
+  assert.equal(ack.ok, true);
+  assert.equal(profile.loungeDays, 1);
+  assert.equal(profile.sportsmanship, 1);
+  assert.equal(profile.roomDays, 1);
+  assert.ok(profile.earned.includes('comeback-3'));
+  assert.ok(profile.earned.includes('sportsmanship-1'));
 });

@@ -267,6 +267,7 @@ io.on('connection', (socket) => {
       },
       ip
     );
+    save.chat('lounge');
     if (ack) ack({ ok: true });
   });
 
@@ -366,6 +367,9 @@ io.on('connection', (socket) => {
     const check = mod.checkRoomMessage(text);
     if (!check.ok) return;
     r.addChat({ socketId: socket.id, text: check.text });
+    const goodGame = r.state === 'over' && r.lastMatchStats.standings.some(p => p.id === socket.id)
+      && /\b(?:gg|ggwp|good game)\b/i.test(check.text);
+    save.chat('room', goodGame);
   });
 
   socket.on('updateConfig', (config) => {
@@ -421,8 +425,9 @@ io.on('connection', (socket) => {
     if (!limiter.allow()) return ack && ack({ result: 'throttled' });
     const r = roomCode && manager.get(roomCode);
     if (!r) return ack && ack({ result: 'closed' });
+    const challenge = r.active.get(challengeId);
     const result = r.submitAnswer(socket.id, challengeId, value);
-    if (result === 'correct') save.clear(r.players.get(socket.id).stats, r.winner?.id === socket.id);
+    if (result === 'correct') save.clear(r.players.get(socket.id).stats, r.winner?.id === socket.id, challenge, r);
     if (ack) ack({ result });
     if (result === 'correct') manager.broadcastPublic();
   });
@@ -438,7 +443,12 @@ io.on('connection', (socket) => {
     if (!limiter.allow(2)) return ack && ack({ result: 'throttled' });
     const ch = demos.get(socket.id);
     if (!ch) return ack && ack({ result: 'closed' });
-    if (ack) ack({ result: checkAnswer(ch, value) ? 'correct' : 'wrong' });
+    const correct = checkAnswer(ch, value);
+    if (correct) {
+      demos.delete(socket.id);
+      save.practice();
+    }
+    if (ack) ack({ result: correct ? 'correct' : 'wrong' });
   });
 
   socket.on('stop', () => {

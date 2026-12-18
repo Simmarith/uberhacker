@@ -63,7 +63,7 @@ MIT
 
 ### Achievements and portable saves
 
-Open the trophy button on the home screen or in a lobby to see progress, equip rewards, or export a JWT file. Import on the home screen to replace the current profile. Match clears (including solo games), wins, and best consecutive clears count toward rewards. Practice does not count.
+Open the trophy button on the home screen or in a lobby to see progress, equip rewards, or export a JWT file. Import on the home screen to replace the current profile. Career, Social, Mastery, and Rivals each show five tracks. Practice solves count only toward Warm-up. Accepted lounge and room chats each count once per UTC day. A post-match “GG” or “good game” also counts toward Good sport once per UTC day. Saves contain counts and dates, without chat text or other players’ details.
 
 The browser stores the server-signed JWT under `uberhacker.save`. It includes achievements, equipment, stats, handle, theme, sound preference, and saved lobby presets. The first connection migrates older local settings. The file is readable and transferable. Anyone with a copy can restore that snapshot on a server using the same key. Older saves remain valid and progress from multiple tabs or devices does not merge.
 

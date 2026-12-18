@@ -34,7 +34,10 @@ export function SaveProvider({ children }) {
       } catch { message = 'Storage unavailable. Export your save before leaving.'; }
       if (previous && !message) {
         const earned = rewards.filter(r => profile.earned.includes(r.id) && !previous.earned.includes(r.id));
-        if (earned.length) message = 'Unlocked · ' + earned.map(r => r.name).join(' + ');
+        if (earned.length) {
+          const extra = earned.length > 2 ? ' +' + (earned.length - 2) + ' more' : '';
+          message = 'Unlocked · ' + earned.slice(0, 2).map(r => r.name).join(' + ') + extra;
+        }
       }
       previous = profile;
       if (data.imported) imports++;
@@ -77,6 +80,7 @@ export function Achievements({ home }) {
   const save = useSave();
   const dialog = useRef();
   const [error, setError] = useState('');
+  const [category, setCategory] = useState('Career');
   if (!save) return null;
   const { profile: p, rewards, token } = save;
   async function restore(e) {
@@ -97,11 +101,35 @@ export function Achievements({ home }) {
     <dialog className="trophies" ref={dialog}>
       <button className="chip" style={{ float:'right' }} onClick={() => dialog.current.close()}>Close</button>
       <h2>Achievements</h2>
-      <p>{p.clears} clears · {p.wins} wins · best streak {p.streak}</p>
-      {Object.entries(tracks).map(([stat, [title, description]]) => (
-        <Track key={stat} title={title} description={description} profile={p}
+      <p>{p.earned.length} of {rewards.length} tiers complete</p>
+      <div className="achievement-groups" role="group" aria-label="Achievement categories">
+        {Object.entries(categories).map(([name, stats]) => {
+          const group = rewards.filter(r => stats.includes(r.stat));
+          return <button key={name} className={'chip ' + (category === name ? 'on' : '')}
+            aria-pressed={category === name} onClick={() => setCategory(name)}>
+            {name}<small>{group.filter(r => p.earned.includes(r.id)).length}/{group.length}</small>
+          </button>;
+        })}
+      </div>
+      {categories[category].map(stat => (
+        <Track key={stat} title={tracks[stat][0]} description={tracks[stat][1]} profile={p}
           value={p[stat]} tiers={rewards.filter(r => r.stat === stat)} />
       ))}
+      <details className="cosmetics">
+        <summary>Cosmetics · {rewards.filter(r => r.slot && p.earned.includes(r.id)).length} unlocked</summary>
+        {rewards.filter(r => r.slot).map(r => {
+          const active = p.gear[r.slot] === r.item;
+          return <div className="reward" key={r.id}>
+            <div><b className={r.slot === 'shader' ? r.item : ''}>{r.item}</b>
+              <small>{r.slot === 'effect' ? 'Clear effect' : r.slot}</small></div>
+            {p.earned.includes(r.id)
+              ? <button className={'chip ' + (active ? 'on' : '')} aria-pressed={active}
+                  aria-label={(active ? 'Unequip ' : 'Equip ') + r.item}
+                  onClick={() => change({ toggle:r.id })}>{active ? 'Unequip' : 'Equip'}</button>
+              : <small>{tracks[r.stat][0]} · {r.goal.toLocaleString()}</small>}
+          </div>;
+        })}
+      </details>
       <p><a download="uberhacker.jwt" href={'data:text/plain,' + token}>↓ Export save</a></p>
       {home ? <label>Import save <input type="file" onChange={restore} /></label> : <small>Import from the home screen.</small>}
       <p role="status">{error || save.error}</p>
@@ -109,36 +137,42 @@ export function Achievements({ home }) {
   </>;
 }
 
+const categories = {
+  Career: ['wins', 'clears', 'streak', 'perfect', 'days'],
+  Social: ['loungeDays', 'roomDays', 'sportsmanship', 'hostDays', 'party'],
+  Mastery: ['practice', 'variety', 'hard', 'quick', 'dailyStreak'],
+  Rivals: ['versus', 'botWins', 'closeWins', 'marathons', 'comeback'],
+};
+
 const tracks = {
   wins: ['Match wins', 'Win matches in solo or multiplayer.'],
   clears: ['Challenge clears', 'Clear challenges in matches. Practice is excluded.'],
   streak: ['Best streak', 'Clear consecutive challenges in one match before anyone else scores.'],
   perfect: ['Flawless wins', 'Win with at least five clears and no wrong answers.'],
   days: ['Active days', 'Clear a challenge on distinct UTC dates. Days can be nonconsecutive.'],
+  loungeDays: ['Lounge regular', 'Chat in #lounge on different UTC days.'],
+  roomDays: ['Team chat', 'Chat in a game room on different UTC days.'],
+  sportsmanship: ['Good sport', 'Say “GG” or “good game” after your match. Once per UTC day.'],
+  hostDays: ['Party planner', 'Clear a challenge as host with another human present. Once per UTC day.'],
+  party: ['Full house', 'Set a record for humans in the room when you score, including you.'],
+  practice: ['Warm-up', 'Solve challenges in practice mode.'],
+  variety: ['All-rounder', 'Clear different game types in matches. Base conversions count as one type.'],
+  hard: ['Hard mode', 'Clear match challenges set to hard difficulty.'],
+  quick: ['Quick draw', 'Clear match challenges within five seconds of opening.'],
+  dailyStreak: ['Daily ritual', 'Set a record for consecutive UTC days with a match clear.'],
+  versus: ['Rivalry', 'Win matches with another human in the room.'],
+  botWins: ['Machine breaker', 'Win matches against at least one hard CPU.'],
+  closeWins: ['Photo finish', 'Win by a single point in a match to five or more.'],
+  marathons: ['Marathon', 'Win matches to 25 points or more.'],
+  comeback: ['Against the odds', 'Set a record for the largest point deficit you overcome to win.'],
 };
 
 function Track({ title, description, profile, value, tiers }) {
   const completed = tiers.filter(r => profile.earned.includes(r.id)).length;
   const next = tiers[completed];
-  return <details className="track">
-    <summary>
-      {title} · {completed}/{tiers.length}
-      <small>{next ? value.toLocaleString() + ' / ' + next.goal.toLocaleString() + ' for tier ' + next.tier : 'All tiers complete'}</small>
-      <progress aria-label={title} value={value} max={next?.goal || value || 1} />
-    </summary>
-    <p>{description}</p>
-    {tiers.map(r => {
-      const earned = profile.earned.includes(r.id);
-      const active = r.slot && profile.gear[r.slot] === r.item;
-      return <div className="reward" key={r.id}>
-        <div><b className={r.slot === 'shader' ? r.item : ''}>{r.name}</b>
-          <small>Tier {r.tier} · Goal {r.goal.toLocaleString()}</small>
-          {r.slot && <small>{r.item} · {r.slot === 'effect' ? 'clear effect' : r.slot}</small>}
-        </div>
-        {earned && r.slot ? <button className={'chip ' + (active ? 'on' : '')} aria-pressed={active}
-          onClick={() => change({ toggle:r.id })}>{active ? 'Unequip' : 'Equip'}</button>
-          : <small>{earned ? '✓ Earned' : 'Locked'}</small>}
-      </div>;
-    })}
-  </details>;
+  return <section className="track">
+    <div><b>{title}</b><small>{next ? `Tier ${completed}/${tiers.length}` : '✓ Complete'}</small></div>
+    <progress aria-label={title} value={value} max={next?.goal || value || 1} />
+    <div><span>{description}</span><small>{value.toLocaleString()}{next && ' / ' + next.goal.toLocaleString()}</small></div>
+  </section>;
 }

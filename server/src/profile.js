@@ -51,6 +51,9 @@ const cosmetics = {
     100: ['diamond', 'Diamond league', 'badge', '◆'],
   },
   streak: { 3: ['triple', 'On fire', 'effect', 'Shockwave'] },
+  sportsmanship: { 7: ['handshake', 'Good sport', 'badge', '☮'] },
+  variety: { 13: ['spectrum', 'Full spectrum', 'shader', 'Prism'] },
+  comeback: { 5: ['phoenix', 'Phoenix', 'badge', '⚡'] },
   days: { 30: ['orbit', 'In orbit', 'badge', '☾'] },
 };
 
@@ -68,12 +71,44 @@ const rewards = [
   ...tiers('streak', 'Unstoppable', [3, 5, 7, 10, 15, 20, 25, 30, 40, 50]),
   ...tiers('perfect', 'Clean sweep', [1, 5, 10, 25, 50, 100, 250, 500, 1000]),
   ...tiers('days', 'Regular', [2, 7, 14, 30, 60, 90, 180, 365, 730]),
+
+  ...tiers('loungeDays', 'Lounge regular', [1, 5, 15, 30, 100, 365]),
+  ...tiers('roomDays', 'Team chat', [1, 5, 15, 30, 100, 365]),
+  ...tiers('sportsmanship', 'Good sport', [1, 3, 7, 30, 100]),
+  ...tiers('hostDays', 'Party planner', [1, 3, 10, 30, 100]),
+  ...tiers('party', 'Full house', [2, 3, 4, 6, 8]),
+
+  ...tiers('practice', 'Warm-up', [1, 10, 50, 100, 500, 1000]),
+  ...tiers('variety', 'All-rounder', [3, 5, 8, 10, 13]),
+  ...tiers('hard', 'Hard mode', [1, 10, 50, 100, 500, 1000, 5000]),
+  ...tiers('quick', 'Quick draw', [5, 25, 100, 500, 1000, 5000]),
+  ...tiers('dailyStreak', 'Daily ritual', [2, 3, 7, 14, 30, 60, 100, 365]),
+
+  ...tiers('versus', 'Rivalry', [1, 5, 25, 100, 500, 1000]),
+  ...tiers('botWins', 'Machine breaker', [1, 5, 25, 100, 500]),
+  ...tiers('closeWins', 'Photo finish', [1, 5, 10, 25, 100]),
+  ...tiers('marathons', 'Marathon', [1, 5, 10, 25, 100]),
+  ...tiers('comeback', 'Against the odds', [2, 3, 5, 7, 10, 15, 20]),
 ];
 
+const stats = new Set(rewards.map(r => r.stat));
+
 function updateAchievements(profile) {
-  profile.days ??= 0;
-  profile.perfect ??= 0;
+  for (const stat of stats) profile[stat] ??= 0;
+  profile.gameTypes ??= [];
   profile.earned = rewards.filter(r => profile[r.stat] >= r.goal).map(r => r.id);
+}
+
+function markDay(profile, stat, today) {
+  const key = 'last_' + stat;
+  if (profile[key] === today) return false;
+  profile[key] = today;
+  profile[stat]++;
+  return true;
+}
+
+function utcDay() {
+  return new Date().toISOString().slice(0, 10);
 }
 
 function fresh() {
@@ -136,15 +171,47 @@ function attach(socket, room, limiter) {
   });
   return {
     get gear() { return profile.gear; },
-    clear({ streak, wrong, solved }, won) {
-      const today = new Date().toISOString().slice(0, 10);
+    chat(channel, goodGame = false) {
+      const today = utcDay();
+      const changed = markDay(profile, channel === 'lounge' ? 'loungeDays' : 'roomDays', today);
+      const sport = goodGame && markDay(profile, 'sportsmanship', today);
+      if (changed || sport) publish();
+    },
+    practice() {
+      profile.practice++;
+      publish();
+    },
+    clear({ streak, wrong, solved, deficit = 0 }, won, challenge, match) {
+      const today = utcDay();
       if (profile.lastDay !== today) {
+        const consecutive = Date.parse(today) - Date.parse(profile.lastDay) === 86400000;
+        profile.dayRun = consecutive ? (profile.dayRun || 1) + 1 : 1;
+        profile.dailyStreak = Math.max(profile.dailyStreak, profile.dayRun);
         profile.days++;
         profile.lastDay = today;
       }
       if (won && solved >= 5 && wrong === 0) profile.perfect++;
       profile.clears++;
-      if (won) profile.wins++;
+      if (challenge) {
+        if (!profile.gameTypes.includes(challenge.gameType)) profile.gameTypes.push(challenge.gameType);
+        profile.variety = profile.gameTypes.length;
+        if (challenge.difficulty === 'hard') profile.hard++;
+        if (Date.now() - challenge.openedAt < 5000) profile.quick++;
+      }
+      const humans = match?.humanCount() || 1;
+      if (humans > 1) {
+        profile.party = Math.max(profile.party, humans);
+        if (match.hostId === socket.id) markDay(profile, 'hostDays', today);
+      }
+      if (won) {
+        profile.wins++;
+        profile.comeback = Math.max(profile.comeback, deficit);
+        if (humans > 1) profile.versus++;
+        if (solved >= 25) profile.marathons++;
+        const opponents = match?.lastMatchStats.standings.filter(p => p.id !== socket.id) || [];
+        if (opponents.some(p => p.isBot && p.tier === 'hard')) profile.botWins++;
+        if (solved >= 5 && opponents.some(p => p.score === solved - 1)) profile.closeWins++;
+      }
       profile.streak = Math.max(profile.streak, streak);
       publish();
     }

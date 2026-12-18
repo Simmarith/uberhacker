@@ -15,6 +15,7 @@ function makeStats() {
   return {
     solved: 0,
     wrong: 0,
+    deficit: 0,
     streak: 0,
     bestStreak: 0,
     totalSolveMs: 0,
@@ -347,6 +348,7 @@ class Room {
         if (p.stats.streak > p.stats.bestStreak) p.stats.bestStreak = p.stats.streak;
       } else {
         p.stats.streak = 0;
+        p.stats.deficit = Math.max(p.stats.deficit, player.score - p.score);
       }
     }
     this.lastWinnerId = playerId;
