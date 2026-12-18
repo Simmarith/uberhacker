@@ -3031,7 +3031,12 @@ aside {
 .reward-info { flex: 1; min-width: 0; }
 .reward .chip, .reward-locked { flex: none; }
 .trophies .reward-locked { color: var(--fg); }
-.reward-effect { width: 1.4rem; height: 1.4rem; border-radius: 50%; }
+.reward-effect {
+  position: relative;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: 50%;
+}
 .name-shader {
   background: var(--name-gradient) 0 0 / 200% 100%;
   background-clip: text;
@@ -3046,57 +3051,89 @@ aside {
 .Terminal { --name-gradient: linear-gradient(100deg, #79ee6d, #eaff9e, #44ffac, #79ee6d); }
 .Ultraviolet { --name-gradient: linear-gradient(100deg, #c99aff, #7196ff, #ff9af0, #c99aff); }
 @keyframes shimmer-name { to { background-position: 100% 0; } }
-.unlock, .burst { position: fixed; z-index: 99999; pointer-events: none; }
+.unlock, .clear-fx-canvas { position: fixed; z-index: 99999; pointer-events: none; }
+.clear-fx-canvas { inset: 0; width: 100vw; height: 100vh; }
 .unlock {
   left: 50%;
   top: 12%; transform: translateX(-50%); padding: .7rem 1rem;
   border: 1px solid var(--accent); background: var(--surface); color: var(--accent);
   box-shadow: 0 0 18px var(--accent-glow);
 }
-.burst {
-  width: 20vmin; height: 20vmin; margin: -10vmin;
-  border-radius: 50%; animation: clear-wave .75s ease-out forwards;
+.reward-effect.Shockwave {
+  border: 1.5px solid var(--accent);
+  box-shadow: 0 0 6px var(--accent), inset 0 0 5px var(--fg);
 }
-.Shockwave { border: 3px solid var(--accent); box-shadow: 0 0 12px var(--accent), inset 0 0 10px var(--fg); }
-.reward-effect.Shockwave { border-width: 1px; box-shadow: 0 0 5px var(--accent-glow); }
-.Sparks {
-  background: repeating-conic-gradient(var(--warn) 0deg 2deg, transparent 2deg 12deg, var(--accent) 12deg 14deg, transparent 14deg 24deg);
-  mask-image: radial-gradient(transparent 42%, black 55%, transparent 69%);
+.reward-effect.Shockwave::after {
+  content: '';
+  position: absolute;
+  inset: 4px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.7);
 }
-.Echo {
-  background: radial-gradient(circle, transparent 13%, #cef7ff 15% 19%, transparent 21% 33%,
-    #82c8ff 35% 39%, transparent 41% 52%, #b996ff 54% 57%, transparent 60%);
-}
-.Glitch {
-  border-radius: 0;
+.reward-effect.Sparks {
   background:
-    linear-gradient(90deg, #81f6ff, #81f6ff33) 10% 24% / 70% 13% no-repeat,
-    linear-gradient(90deg, #ffc1f322, #ff75d7) 90% 43% / 66% 11% no-repeat,
-    linear-gradient(90deg, #c5b2ff, #c5b2ff22) 4% 60% / 86% 8% no-repeat,
-    linear-gradient(90deg, #81f6ff33, #81f6ff) 80% 76% / 45% 10% no-repeat;
+    radial-gradient(circle, #fff 0 14%, transparent 24%),
+    repeating-conic-gradient(var(--warn) 0deg 5deg, transparent 5deg 30deg, var(--accent) 30deg 35deg, transparent 35deg 60deg);
+  mask-image: radial-gradient(black 0 20%, transparent 26%, black 42% 68%, transparent 78%);
 }
-.burst.Glitch { animation-name: clear-glitch; }
-.Scanline {
-  border-radius: 0;
-  background: linear-gradient(transparent, #8affb144 38%, #caffda 48% 52%, transparent 55%);
-  mask-image: linear-gradient(90deg, transparent, black 22% 78%, transparent);
+.reward-effect.Echo {
+  border-radius: 4px;
+  border: 1.5px solid #b996ff;
+  box-shadow: 0 0 5px rgba(130, 200, 255, 0.45);
 }
-.Starburst {
-  background: repeating-conic-gradient(from -2deg, #fff3a3 0deg 4deg, transparent 4deg 45deg);
-  mask-image: radial-gradient(transparent 7%, black 19% 35%, transparent 70%);
+.reward-effect.Echo::before,
+.reward-effect.Echo::after {
+  content: '';
+  position: absolute;
+  border-radius: 3px;
 }
-@keyframes clear-wave {
-  from { transform: scale(.3); }
-  to { opacity: 0; transform: scale(5); }
+.reward-effect.Echo::before {
+  inset: 3px;
+  border: 1.5px solid #82c8ff;
 }
-@keyframes clear-glitch {
-  from { transform: scale(.3); }
-  20% { transform: translateX(12%) scale(1.3); }
-  40% { transform: translateX(-12%) scale(2); }
-  to { opacity: 0; transform: scale(3.5); }
+.reward-effect.Echo::after {
+  inset: 6px;
+  border: 1.5px solid #cef7ff;
+}
+.reward-effect.Glitch {
+  border-radius: 2px;
+  background:
+    linear-gradient(90deg, transparent 8%, #00f0ff 8% 72%, transparent 72%) 0 18% / 100% 16% no-repeat,
+    linear-gradient(90deg, transparent 28%, #ff2a85 28% 94%, transparent 94%) 0 48% / 100% 16% no-repeat,
+    linear-gradient(90deg, transparent 4%, #e8ffff 4% 58%, transparent 58%) 0 78% / 100% 14% no-repeat;
+  box-shadow: -2px 0 0 rgba(0, 240, 255, 0.65), 2px 0 0 rgba(255, 42, 133, 0.65);
+}
+.reward-effect.Scanline {
+  border-radius: 3px;
+  border: 1px solid rgba(138, 255, 177, 0.45);
+  background:
+    linear-gradient(transparent 34%, rgba(138, 255, 177, 0.3) 44%, #eafff0 50%, rgba(138, 255, 177, 0.25) 56%, transparent 66%),
+    repeating-linear-gradient(0deg, rgba(138, 255, 177, 0.22) 0 1px, transparent 1px 3px);
+}
+.reward-effect.Starburst {
+  background:
+    radial-gradient(circle, #fff 0 16%, transparent 32%),
+    repeating-conic-gradient(from -4deg, #fff3a3 0deg 8deg, transparent 8deg 45deg);
+  mask-image: radial-gradient(black 0 28%, black 42%, transparent 74%);
+}
+.hackwindow.fx-glitch-target,
+.fx-glitch-target {
+  animation: fx-glitch-hit 0.52s steps(1, end);
+}
+@keyframes fx-glitch-hit {
+  0%   { transform: translate(-5px, 1px) skewX(-2deg); filter: drop-shadow(-4px 0 0 #00f0ff) drop-shadow(4px 0 0 #ff2a85) brightness(1.3); }
+  12%  { transform: translate(6px, -1px) skewX(2.5deg); filter: drop-shadow(5px 0 0 #00f0ff) drop-shadow(-5px 0 0 #ff2a85) contrast(1.25); }
+  25%  { transform: translate(-4px, 0) skewX(-1deg); filter: drop-shadow(-3px 0 0 #00f0ff) drop-shadow(3px 0 0 #ff2a85); }
+  38%  { transform: translate(3px, 1px) skewX(1.5deg); filter: drop-shadow(3px 0 0 #00f0ff) drop-shadow(-3px 0 0 #ff2a85) brightness(1.18); }
+  52%  { transform: translate(-2px, 0); filter: drop-shadow(-2px 0 0 #00f0ff) drop-shadow(2px 0 0 #ff2a85); }
+  66%  { transform: none; filter: none; }
+  80%  { transform: translate(3px, 0) skewX(-1deg); filter: drop-shadow(-3px 0 0 #00f0ff) drop-shadow(3px 0 0 #ff2a85); }
+  90%, 100% { transform: none; filter: none; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .burst { display: none; }
+  .clear-fx-canvas { display: none; }
+  .hackwindow.fx-glitch-target,
+  .fx-glitch-target { animation: none; }
   .name-shader { animation: none; }
 }
 .track { border-top: 1px solid var(--fg-muted); padding: .65rem 0; }

@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import { socket } from './socket';
+import ClearEffects from './ClearEffects.jsx';
 
 const key = 'uberhacker.save';
 const Profile = createContext(null);
@@ -19,7 +20,7 @@ function auth() {
 export function SaveProvider({ children }) {
   const [save, setSave] = useState(null);
   const [notice, setNotice] = useState('');
-  const [burst, setBurst] = useState(null);
+  const fxRef = useRef(null);
   useEffect(() => {
     let previous, timer, rewards, imports = 0;
     function receive(data) {
@@ -54,9 +55,9 @@ export function SaveProvider({ children }) {
       // Measure before the result replaces the challenge and changes its height.
       const el = document.querySelector(`[data-challenge-id="${CSS.escape(r.challengeId)}"]`);
       if (!el) return;
-      const { left, top, width, height } = el.getBoundingClientRect();
-      if (!width || !height) return;
-      setBurst({ id: r.challengeId, effect, origin: { left: left + width / 2, top: top + height / 2 } });
+      const rect = el.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      fxRef.current?.trigger(effect, rect, el);
     }
     socket.auth = auth();
     socket.on('profile', receive);
@@ -72,7 +73,7 @@ export function SaveProvider({ children }) {
   return <Profile.Provider value={save}>
     {children}
     {notice && <div role="status" className="unlock">{notice}</div>}
-    {burst && <div aria-hidden key={burst.id} style={burst.origin} className={'burst ' + burst.effect} onAnimationEnd={() => setBurst(null)} />}
+    <ClearEffects ref={fxRef} />
   </Profile.Provider>;
 }
 
